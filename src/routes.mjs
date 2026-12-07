@@ -1,0 +1,111 @@
+// routes.mjs — HTTP entry points behind the settings page's browser buttons.
+// Registered on the composition's `webServer` and gated by the `connection`
+// service, so only an authenticated DSH page can launch or install anything.
+import { existsSync } from 'node:fs';
+import { createInstaller, detectFirefox } from './install.mjs';
+
+const PREFIX = '/dsh-browser-bidi';
+const MAX_BODY_BYTES = 16 * 1024;
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(text),
+    'cache-control': 'no-store, private',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(text);
+}
+
+async function readJson(req) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) return null;
+    chunks.push(chunk);
+  }
+  if (chunks.length === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Register the settings-page routes. Returns the installer so the caller can
+ * keep its state reachable for tests and shutdown.
+ */
+export function registerRoutes({ ctx, host, browser, getConfig, logger }) {
+  const installer = createInstaller({ getConfig, logger });
+
+  const rejectionOf = (req) => {
+    try {
+      const connection = ctx.get('connection');
+      if (typeof connection?.requestRejection !== 'function') return 503;
+      return connection.requestRejection(req) ?? 0;
+    } catch {
+      return 503;
+    }
+  };
+
+  const route = (path, handler) => host.effect(() => host.webServer.register({
+    kind: 'exact',
+    path,
+    handler: async (req, res) => {
+      const rejection = rejectionOf(req);
+      if (rejection) {
+        res.writeHead(rejection, { 'cache-control': 'no-store' });
+        res.end();
+        return;
+      }
+      try {
+        await handler(req, res);
+      } catch (error) {
+        logger?.warn?.(`[browser-bidi] ${path} failed: ${error.message}`);
+        sendJson(res, 500, { ok: false, error: String(error?.message || error) });
+      }
+    },
+  }), `browser-bidi: ${path}`);
+
+  route(`${PREFIX}/status`, async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    const config = getConfig();
+    const probe = detectFirefox(config);
+    sendJson(res, 200, {
+      ok: true,
+      ...browser.status(),
+      running: await browser.isRunning(),
+      firefoxPath: config.firefoxPath,
+      firefoxExists: existsSync(config.firefoxPath),
+      detectedPath: probe.path,
+      found: probe.found,
+      install: installer.snapshot(),
+    });
+  });
+
+  route(`${PREFIX}/launch`, async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    const body = await readJson(req);
+    if (body === null) return sendJson(res, 400, { ok: false, error: 'body must be JSON' });
+    const result = await browser.launchMode({
+      headless: body.headed !== true,
+      restart: body.restart === true,
+    });
+    sendJson(res, result.ok || result.needsRestart ? 200 : 500, result);
+  });
+
+  route(`${PREFIX}/install`, async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    sendJson(res, 200, { ok: true, install: installer.start() });
+  });
+
+  route(`${PREFIX}/install-status`, async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    sendJson(res, 200, { ok: true, install: installer.snapshot() });
+  });
+
+  return installer;
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: browser-bidi
+      name: 'dsh-browser-bidi'
+      config: {}

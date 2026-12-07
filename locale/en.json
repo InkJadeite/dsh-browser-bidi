@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Bidi browser control",
+    "description": "Drive Firefox directly over WebDriver BiDi: page and tab control, snapshot-based targeting, clicking and form filling, uploads and downloads fenced by the DSH file sandbox, page-content watches, and composite tools that fold common multi-step flows into one call. Connection, download folder and lease settings live on the plugin page.",
+    "detail": "docs/DETAIL.md"
+  }
+}

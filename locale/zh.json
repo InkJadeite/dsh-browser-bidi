@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Bidi 浏览器控制",
+    "description": "用 WebDriver BiDi 直连 Firefox：页面与标签页控制、快照定位、点击填表、文件上传与下载（受 DSH 文件沙箱约束）、页面内容变化监视，以及把常用多步操作压成一次调用的组合工具。连接、下载目录与租约设置都在插件页里改。",
+    "detail": "docs/DETAIL.md"
+  }
+}
