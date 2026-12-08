@@ -35,14 +35,14 @@ export function apply(ctx, config) {
     const isComposite = def.name.startsWith('web_');
     if (profile === 'core' && !isComposite && !CORE_TOOL_NAMES.has(def.name)) continue;
     try {
-      ctx.tools.register({
+      ctx.effect(() => ctx.tools.register({
         name: def.name,
         description: def.description,
         parameters: def.parameters,
         output: def.output,
         isConcurrencySafe: def.isConcurrencySafe,
         execute: (args, exec) => pipeline.run(def, args, exec),
-      });
+      }), `browser-bidi: tool ${def.name}`);
       registered += 1;
     } catch (error) {
       logger?.warn?.(`[browser-bidi] tool ${def.name} registration failed: ${error.message}`);

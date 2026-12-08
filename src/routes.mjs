@@ -37,30 +37,18 @@ async function readJson(req) {
 /**
  * Register the settings-page routes. Returns the installer so the caller can
  * keep its state reachable for tests and shutdown.
+ *
+ * Since DSH 0.2.2-rc.2 `webServer.register` requires authentication by default
+ * and Connection's `requestRejection` no longer exists, so the gate is the
+ * platform's own route admission.
  */
 export function registerRoutes({ ctx, host, browser, getConfig, logger }) {
   const installer = createInstaller({ getConfig, logger });
-
-  const rejectionOf = (req) => {
-    try {
-      const connection = ctx.get('connection');
-      if (typeof connection?.requestRejection !== 'function') return 503;
-      return connection.requestRejection(req) ?? 0;
-    } catch {
-      return 503;
-    }
-  };
 
   const route = (path, handler) => host.effect(() => host.webServer.register({
     kind: 'exact',
     path,
     handler: async (req, res) => {
-      const rejection = rejectionOf(req);
-      if (rejection) {
-        res.writeHead(rejection, { 'cache-control': 'no-store' });
-        res.end();
-        return;
-      }
       try {
         await handler(req, res);
       } catch (error) {

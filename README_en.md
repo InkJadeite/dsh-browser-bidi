@@ -34,6 +34,9 @@ Highlights:
 Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile registers the
 common subset; switch to `full` in the settings page for everything.
 
+> This branch targets **DSH 0.2.3-alpha.4 and later 0.2.x test builds** while keeping
+> 0.2.2-line compatibility, and requires Node.js `^24.22.3` or `>=26.13.1`.
+
 ## Install
 
 **Prerequisite:** a machine with Firefox. If it is missing, the settings page has an
@@ -53,9 +56,10 @@ common subset; switch to `full` in the settings page for everything.
 
 2. Restart DSH once so the Host half loads its configuration schema.
 
-3. Open **Plugins → Bidi browser control → Configure**. On first run, click
-   "Install / locate browser" to make sure `firefoxPath` points at a real Firefox, and
-   choose the default run mode (headless is faster, headed is easier to take over).
+3. Open **Plugins → Bidi browser control** and click the `browser-bidi` plugin row to
+   reach its settings. On first run, click "Install / locate browser" to make sure
+   `firefoxPath` points at a real Firefox, and choose the default run mode (headless is
+   faster, headed is easier to take over).
 
 4. Ask the agent to open a page. Firefox is launched on the first browser call by default;
    its dedicated profile lives in `~/.dsh/browser-bidi-profile`, separate from your daily

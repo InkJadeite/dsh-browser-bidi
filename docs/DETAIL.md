@@ -2,6 +2,8 @@
 
 用 WebDriver BiDi 直连 Firefox 的 DSH 浏览器插件。它不经过 geckodriver，也不把 Marionette 当数据通道：数据面只有一条 `ws://127.0.0.1:<debugPort>/session`，Marionette 只在客户端异常退出、BiDi 会话变成孤儿时用于清理。
 
+兼容 DSH 0.2.3-alpha.4 及之后的 0.2.x 测试版。
+
 ## 能做什么
 
 **标准工具（`bidi_*`）**：启动/状态/关闭、页列表与开关、导航（含前进后退刷新）、快照（带稳定 ref）、正文、查找、点击、填表、按键、悬停、滚动、脚本执行、等待、截图（视口/全页/元素）、文件上传、文件下载、页面内容监视、页面活动、cookie 读写删、网络请求与控制台消息、对话框、视口、页租约。
@@ -39,7 +41,7 @@
 
 ## 配置
 
-在 **Plugins → Bidi 浏览器控制 → Configure** 打开配置页；所有字段都是实时（volatile）字段，保存即写入 profile 的补丁层。
+在 **Plugins → Bidi 浏览器控制** 打开插件详情，再点开 `browser-bidi` 插件行进入配置页；所有字段都是实时（volatile）字段，保存即写入 profile 的补丁层。
 
 ## 配置页里的浏览器按钮
 
