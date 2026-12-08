@@ -50,7 +50,7 @@
     "@deepseek-ai/schemastery": "^3.19.0 || ^3.20.0-alpha.3"
   },
   "engines": {
-    "node": "^24.22.3 || >=26.13.1",
+    "node": ">=20",
     "dsh": "^0.2.2-rc.5 || ^0.2.3-alpha.4"
   },
   "dsh": {

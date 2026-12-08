@@ -35,7 +35,7 @@ Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile regis
 common subset; switch to `full` in the settings page for everything.
 
 > This branch targets **DSH 0.2.3-alpha.4 and later 0.2.x test builds** while keeping
-> 0.2.2-line compatibility, and requires Node.js `^24.22.3` or `>=26.13.1`.
+> 0.2.2-line compatibility; the Node.js requirement follows the DSH build it runs in.
 
 ## Install
 
