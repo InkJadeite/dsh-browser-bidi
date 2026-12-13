@@ -34,8 +34,9 @@ Highlights:
 Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile registers the
 common subset; switch to `full` in the settings page for everything.
 
-> This branch targets **DSH 0.2.3-alpha.4 and later 0.2.x test builds** while keeping
-> 0.2.2-line compatibility; the Node.js requirement follows the DSH build it runs in.
+> This release targets **DSH 0.3.0-rc.1 and later 0.3.x** (`engines.dsh` declares
+> `^0.3.0-rc.1`); install 0.3.0 or older to run it on 0.2.x. The Node.js requirement
+> follows the DSH build it runs in.
 
 ## Install
 

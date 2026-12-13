@@ -2,7 +2,7 @@
 
 用 WebDriver BiDi 直连 Firefox 的 DSH 浏览器插件。它不经过 geckodriver，也不把 Marionette 当数据通道：数据面只有一条 `ws://127.0.0.1:<debugPort>/session`，Marionette 只在客户端异常退出、BiDi 会话变成孤儿时用于清理。
 
-兼容 DSH 0.2.3-alpha.4 及之后的 0.2.x 测试版。
+兼容 DSH 0.3.0-rc.1 及之后的 0.3.x（`package.json` 的 `engines.dsh` 声明 `^0.3.0-rc.1`）。
 
 ## 能做什么
 
