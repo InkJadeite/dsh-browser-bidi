@@ -19,18 +19,27 @@
 按快照里的 `ref` 点击或填表，也可以把「开页 → 导航 → 等加载 → 截图」这类常用流程
 压成一次 `web_*` 调用，少来回几轮。
 
+页面重渲染导致的 `stale ref` 会在动作前自动重定位；点击/填表也可以直接用
+CSS 选择器或可见文本定位，不再必须依赖快照。另有 `bidi_find`（DOM 级查找）、
+`bidi_state`（弹窗/焦点/遮罩摘要）、`bidi_doctor`（自检）、DOM 稳定等待、纯延时等待、
+同源 iframe 穿透，以及带 `frameId`/JPEG/缩放的截图。
+
 几个比较实用的点：
 
 | 能力 | 说明 |
 | --- | --- |
 | 页面与标签页 | 新开、切换、关闭、前进后退刷新，都在一套工具里 |
-| 快照定位 | 把页面压成带稳定 `ref` 的结构，模型不用猜 CSS |
+| 快照定位 | 把页面压成带 `ref` 的结构；重渲染后自动按 role/文本重定位 |
+| 按文本/选择器定位 | `bidi_find` 与 click/fill 直接吃 CSS 选择器、可见文本，覆盖快照漏掉的 clickable div |
+| 页面状态摘要 | `bidi_state` 一次给出焦点、弹窗、加载中、遮罩、滚动位置，常可替代截图 |
+| 自检 | `bidi_doctor` 查端口、会话、每页往返、挂起对话框与下载状态 |
 | 上传 / 下载 | 直接走协议原语，不弹系统文件框；落盘前过 DSH 文件沙箱 |
 | 页面变化监视 | 给页面或某个选择器建基线，之后问「变了没」「等它变」 |
-| 组合工具 | `web_open` / `web_act` / `web_read` / `web_find` / `web_capture` |
+| 组合工具 | `web_open` / `web_follow` / `web_act` / `web_read` / `web_find` / `web_capture` |
 | 多 agent | 页租约把同一页面分给不同 agent，避免互相踩 |
 
-工具分 `bidi_*` 和 `web_*` 两组。默认 `core` 档位只注册常用的一部分，想全量在设置里切 `full`。
+工具分 `bidi_*` 和 `web_*` 两组。默认 `core` 档位注册常用的一部分（含 find / state /
+doctor / press / hover / scroll / dialog），想全量在设置里切 `full`。
 
 > 这个版本适配 **DSH 0.3.0-rc.1 及之后的 0.3.x**（`engines.dsh` 声明 `^0.3.0-rc.1`）；要跑在 0.2.x 上请装 0.3.0 及更早的发布。Node.js 要求跟随所运行的 DSH 版本。
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-browser-bidi",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "DeepSeek Harness browser plugin: drive Firefox directly over WebDriver BiDi with page and tab control, snapshots, forms, uploads and downloads fenced by the DSH file sandbox, content watches, and composite web tools.",
   "license": "MIT",
   "type": "module",
@@ -25,6 +25,11 @@
     "web"
   ],
   "main": "index.mjs",
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:actions": "node scripts/smoke-actions.mjs"
+  },
   "exports": {
     ".": "./index.mjs",
     "./client": "./client.js",

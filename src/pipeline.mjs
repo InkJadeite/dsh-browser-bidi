@@ -149,7 +149,10 @@ export class Pipeline {
     // A redirect or a client-side title change is easy to miss when the tool
     // result only carries page content; surface it next to that result.
     const after = this.#pageInfo(pageId);
-    if (pageId && before && after && before.url && after.url
+    const reportsNavigation = Boolean(value?.navigation?.navigated)
+      || value?.stopped?.reason === 'navigation'
+      || ['bidi_navigate', 'bidi_reload', 'bidi_open_page', 'web_open', 'web_follow'].includes(def.name);
+    if (!reportsNavigation && pageId && before && after && before.url && after.url
       && (before.url !== after.url || (before.title && after.title && before.title !== after.title))) {
       output = {
         ...output,
@@ -158,6 +161,37 @@ export class Pipeline {
           to: { url: after.url, title: after.title },
         },
       };
+    }
+    // Non-navigation changes are easy to miss between calls: a new tab, a
+    // blocking dialog or a download. Attach a compact notice to the result.
+    // Navigation itself is already covered by pageChanged and the click/act
+    // results, so it is not repeated here.
+    if (pageId && !['bidi_events', 'bidi_download', 'web_act'].includes(def.name)) {
+      const events = typeof this.browser.activity === 'function'
+        ? this.browser.activity({ since: started, limit: 50 }).events
+        : [];
+      const changes = [];
+      for (const event of events) {
+        if (event.kind === 'dialog') {
+          if (output?.navigation?.dialog) continue;
+          changes.push({
+            kind: 'dialog', pageId: event.pageId, type: event.type,
+            text: String(event.text || '').slice(0, 200),
+          });
+        } else if (event.kind === 'pageCreated') {
+          if (output?.navigation?.newPageId === event.pageId) continue;
+          changes.push({ kind: 'pageCreated', pageId: event.pageId, url: event.url });
+        } else if (event.kind === 'pageDestroyed') {
+          changes.push({ kind: 'pageDestroyed', pageId: event.pageId });
+        } else if (event.kind === 'downloadStarted' || event.kind === 'downloadFinished') {
+          changes.push({
+            kind: 'download',
+            status: event.kind === 'downloadFinished' ? (event.status || 'finished') : 'started',
+            pageId: event.pageId, text: String(event.text || '').slice(0, 160), url: event.url,
+          });
+        }
+      }
+      if (changes.length) output = { ...output, changes: changes.slice(0, 10) };
     }
     this.#record(owner, { tool: def.name, ok: true, ms: Date.now() - started });
     this.#traceOf({

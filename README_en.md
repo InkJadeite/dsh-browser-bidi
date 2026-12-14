@@ -20,19 +20,30 @@ Once installed, DSH gains a set of browser tools. The agent can start Firefox, o
 page, read its text, click or fill fields by the stable `ref` from a snapshot, or fold a
 common flow such as open → navigate → wait → screenshot into a single `web_*` call.
 
+A re-rendered `ref` is relocated automatically before an action, and
+click/fill accept a CSS selector or visible text directly, so a framework re-render no
+longer forces a fresh snapshot. `bidi_find` (DOM-wide search), `bidi_state` (focus,
+dialogs, loading, overlays) and `bidi_doctor` (self-check) cover the rest, plus
+DOM-stability waits, plain delays, same-origin iframe traversal, and screenshots with a
+`frameId`, JPEG quality or PNG downscaling.
+
 Highlights:
 
 | Capability | What it does |
 | --- | --- |
 | Pages and tabs | Open, switch, close, go back/forward, reload — all as tools |
-| Snapshots | Compress a page into a structure with stable `ref`s, so the model does not guess CSS |
+| Snapshots | A `ref` tree; detached refs are relocated by role/text after a re-render |
+| Selector/text targeting | `bidi_find`, and click/fill accept CSS selectors or visible text (covers clickable divs a snapshot omits) |
+| Page state | `bidi_state` reports focus, dialogs, loading, overlays and scroll in one call |
+| Self-check | `bidi_doctor` checks the port, session, per-page round-trip, pending dialogs and downloads |
 | Upload / download | Protocol primitives instead of native file dialogs; writes pass the DSH file sandbox |
 | Page watches | Baseline a page or a selector, then ask "did it change?" or "wait for a change" |
-| Composite tools | `web_open` / `web_act` / `web_read` / `web_find` / `web_capture` |
+| Composite tools | `web_open` / `web_follow` / `web_act` / `web_read` / `web_find` / `web_capture` |
 | Multiple agents | Page leases hand one page to one agent and keep others out |
 
 Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile registers the
-common subset; switch to `full` in the settings page for everything.
+common subset, now including find / state / doctor / press / hover / scroll / dialog; switch to
+`full` in the settings page for everything.
 
 > This release targets **DSH 0.3.0-rc.1 and later 0.3.x** (`engines.dsh` declares
 > `^0.3.0-rc.1`); install 0.3.0 or older to run it on 0.2.x. The Node.js requirement

@@ -152,3 +152,40 @@ test('an unchanged page adds no pageChanged notice', async () => {
   const result = await pipeline.run(def, { pageId: 'p8', uid: 'e1' }, execFor('a'));
   assert.equal(result.pageChanged, undefined);
 });
+
+test('a click that already reports navigation does not duplicate pageChanged', async () => {
+  let page = { id: 'p9', url: 'https://example.test/a', title: 'A' };
+  const browser = { listPages: () => ({ pages: [page], count: 1 }) };
+  const pipeline = makePipeline(baseConfig, { browser });
+  const def = {
+    name: 'bidi_click', leased: false,
+    run: async () => {
+      page = { id: 'p9', url: 'https://example.test/b', title: 'B' };
+      return {
+        clicked: true,
+        navigation: { navigated: true, url: 'https://example.test/b', title: 'B' },
+      };
+    },
+  };
+  const result = await pipeline.run(def, { pageId: 'p9', uid: 'e1' }, execFor('a'));
+  assert.equal(result.navigation.navigated, true);
+  assert.equal(result.pageChanged, undefined);
+});
+
+test('non-navigation activity is attached as a compact change notice', async () => {
+  const browser = {
+    listPages: () => ({ pages: [{ id: 'p1', url: 'https://example.test/', title: 'Example' }] }),
+    activity: () => ({
+      events: [
+        { kind: 'dialog', pageId: 'p1', type: 'alert', text: 'saved', at: Number.MAX_SAFE_INTEGER },
+        { kind: 'downloadStarted', pageId: 'p1', text: 'resume.pdf', url: '/resume.pdf', at: Number.MAX_SAFE_INTEGER },
+      ],
+    }),
+  };
+  const pipeline = makePipeline(baseConfig, { browser });
+  const def = { name: 'bidi_state', leased: false, run: async () => ({ pageId: 'p1' }) };
+  const result = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
+  assert.equal(result.changes?.length, 2);
+  assert.equal(result.changes[0].kind, 'dialog');
+  assert.equal(result.changes[1].kind, 'download');
+});
