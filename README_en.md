@@ -33,7 +33,7 @@ steady-DOM waits, same-origin iframe traversal and screenshots.
 | Self-check | Checks the port, session, per-page round trips, pending dialogs and downloads |
 | Upload / download | Straight through the protocol, no native file dialogs |
 | Page watches | Ask whether a page or selector changed, or wait until it does |
-| Composite tools | Multi-step calls save round trips |
+| Composite tools | Optional multi-step wrappers; save calls outside PTC, while PTC can orchestrate directly |
 | Multiple sessions | Page leases share one page across sessions without stepping on each other |
 
 Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile registers the
