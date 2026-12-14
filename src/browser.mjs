@@ -10,7 +10,7 @@ import { downscalePng, pngInfo } from './png.mjs';
 import {
   contentSignatureExpression, fileInputExpression, fileInputStateExpression,
   findExpression, focusExpression, locateExpression, scrollExpression, selectExpression,
-  setValueExpression, snapshotExpression, stabilityExpression, stateExpression,
+  setValueExpression, signatureExpression, snapshotExpression, stabilityExpression, stateExpression,
   textExpression, titleExpression, waitExpression,
 } from './snapshot.mjs';
 
@@ -122,6 +122,8 @@ export class BrowserManager {
   /** pageId → document token that the cached refs belong to. */
   #refDoc = new Map();
   #shotSeq = 0;
+  /** The page the model touched last; the sidebar panel follows it by default. */
+  lastPageId = null;
 
   constructor({ getConfig, logger }) {
     this.getConfig = getConfig;
@@ -496,6 +498,13 @@ export class BrowserManager {
   }
 
   page(pageId) {
+    const page = this.peek(pageId);
+    this.lastPageId = pageId;
+    return page;
+  }
+
+  /** Validate a page without marking it as the model's last-touched page. */
+  peek(pageId) {
     const page = this.#pages.get(pageId);
     if (!page) {
       throw new Error(`unknown page "${pageId}". Call bidi_list_pages and use its id.`);
@@ -503,9 +512,10 @@ export class BrowserManager {
     return page;
   }
 
-  async evaluateOn(pageId, expression, { awaitPromise = false } = {}) {
+  async evaluateOn(pageId, expression, { awaitPromise = false, track = true } = {}) {
     await this.ensure();
-    this.page(pageId);
+    if (track) this.page(pageId);
+    else this.peek(pageId);
     const payload = await this.#client.send('script.evaluate', {
       expression,
       target: { context: pageId },
@@ -1111,6 +1121,47 @@ export class BrowserManager {
     };
   }
 
+  /** Wheel scroll at a viewport point (the sidebar panel's takeover path). */
+  async wheel({ pageId, x = 0, y = 0, dx = 0, dy = 0 } = {}) {
+    await this.ensure();
+    this.page(pageId);
+    const px = Math.max(0, Number(x) || 0);
+    const py = Math.max(0, Number(y) || 0);
+    await this.#client.send('input.performActions', {
+      context: pageId,
+      actions: [{
+        type: 'wheel', id: 'wheel',
+        actions: [{
+          type: 'scroll', x: px, y: py, origin: 'viewport',
+          deltaX: Number(dx) || 0, deltaY: Number(dy) || 0,
+        }],
+      }],
+    });
+    return { wheeled: true, pageId, x: px, y: py, dx: Number(dx) || 0, dy: Number(dy) || 0 };
+  }
+
+  /** Type text into whatever currently has focus (human takeover typing). */
+  async typeText({ pageId, text } = {}) {
+    await this.ensure();
+    this.page(pageId);
+    const value = String(text ?? '');
+    if (!value) return { typed: 0, pageId };
+    const actions = [];
+    for (const char of value) {
+      if (char === '\n') {
+        actions.push({ type: 'keyDown', value: '\uE007' }, { type: 'keyUp', value: '\uE007' });
+      } else if (char === '\t') {
+        actions.push({ type: 'keyDown', value: '\uE004' }, { type: 'keyUp', value: '\uE004' });
+      } else {
+        actions.push({ type: 'keyDown', value: char }, { type: 'keyUp', value: char });
+      }
+    }
+    await this.#client.send('input.performActions', {
+      context: pageId, actions: [{ type: 'key', id: 'keyboard', actions }],
+    });
+    return { typed: value.length, pageId };
+  }
+
   async evaluate({ pageId, expression, awaitPromise = true }) {
     if (!this.getConfig().allowScript) throw new Error('script execution is disabled (allowScript=false)');
     const value = await this.evaluateOn(pageId, String(expression), { awaitPromise });
@@ -1394,6 +1445,44 @@ export class BrowserManager {
       scale: effectiveScale, width: outputWidth, height: outputHeight,
       forced: Boolean(force), clip: clipBox, note,
     };
+  }
+
+  /**
+   * Capture one viewport frame without touching disk. This is the sidebar's
+   * live-view primitive: it skips the settle wait and the downscale path so a
+   * poll costs one BiDi round-trip.
+   */
+  async captureFrame({ pageId, format = 'jpeg', quality = 0.6 } = {}) {
+    await this.ensure();
+    this.peek(pageId);
+    const jpeg = /^jpe?g$/i.test(String(format));
+    const imageFormat = { type: jpeg ? 'image/jpeg' : 'image/png' };
+    if (jpeg) imageFormat.quality = Math.max(0, Math.min(1, Number(quality) || 0.6));
+    const { data } = await this.#client.send('browsingContext.captureScreenshot', {
+      context: pageId, format: imageFormat,
+    });
+    if (!data) throw new Error('screenshot returned no data');
+    return {
+      data,
+      format: jpeg ? 'jpeg' : 'png',
+      bytes: Math.floor((String(data).length * 3) / 4),
+      capturedAt: Date.now(),
+    };
+  }
+
+  /**
+   * Cheap URL/title/visible-dialog signature for a before/after delta. It does
+   * not mark the page as model-touched; frame polling must not steal that.
+   */
+  async pageSignature(pageId) {
+    const id = pageId || this.lastPageId;
+    if (!id) return null;
+    try {
+      const raw = await this.evaluateOn(id, signatureExpression(), { awaitPromise: false, track: false });
+      return JSON.parse(String(raw || '{}'));
+    } catch {
+      return null;
+    }
   }
 
   async cookies({ pageId, action = 'list', cookie }) {

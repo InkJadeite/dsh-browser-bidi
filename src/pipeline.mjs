@@ -4,8 +4,13 @@
 // tools) or execute. Any judge failure falls back to execute.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { diffSignatures } from './page-diff.mjs';
 
 const CACHE_TTL_MS = 5000;
+const PAGE_DIFF_TOOLS = new Set([
+  'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_navigate', 'bidi_reload',
+  'bidi_select', 'bidi_check', 'bidi_dialog', 'bidi_upload', 'web_act',
+]);
 
 /** Stable owner key for leases and recent-call history. */
 export function ownerOf(exec) {
@@ -78,10 +83,29 @@ export class Pipeline {
   async run(def, args, exec) {
     const config = this.getConfig();
     const owner = ownerOf(exec);
+    // pageId is optional for every tool that targets a page: the last page
+    // the model touched (or the only page) is the default. A plain delay does
+    // not target a page at all.
+    args = args || {};
+    if (!args.pageId && def.parameters?.properties?.pageId
+      && !(def.name === 'bidi_wait' && args.ms !== undefined)) {
+      let pages = [];
+      try { pages = this.browser.listPages().pages; } catch { pages = []; }
+      const remembered = this.browser.lastPageId;
+      const fallback = pages.find((page) => page.id === remembered)?.id
+        || (pages.length === 1 ? pages[0].id : null);
+      if (!fallback) throw new Error('no page is open yet; pass pageId or open a page first');
+      args = { ...args, pageId: fallback };
+    }
     const pageId = typeof args?.pageId === 'string' ? args.pageId : null;
     const before = this.#pageInfo(pageId);
     const started = Date.now();
     this.#stats.calls += 1;
+    const diffPage = PAGE_DIFF_TOOLS.has(def.name)
+      ? (pageId || this.browser.lastPageId || null)
+      : null;
+    const canDiff = diffPage && typeof this.browser.pageSignature === 'function';
+    const beforeSignature = canDiff ? await this.browser.pageSignature(diffPage) : null;
 
     let warning = null;
     if (pageId && def.leased !== false) {
@@ -146,6 +170,11 @@ export class Pipeline {
       if (this.#cache.size > 100) this.#cache.delete(this.#cache.keys().next().value);
     }
     let output = warning ? { ...value, warnings: [...(value?.warnings || []), warning] } : value;
+    if (beforeSignature && canDiff) {
+      const afterSignature = await this.browser.pageSignature(diffPage);
+      const pageDiff = diffSignatures(beforeSignature, afterSignature);
+      if (pageDiff) output = { ...output, pageDiff };
+    }
     // A redirect or a client-side title change is easy to miss when the tool
     // result only carries page content; surface it next to that result.
     const after = this.#pageInfo(pageId);

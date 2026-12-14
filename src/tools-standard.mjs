@@ -8,7 +8,7 @@ const objectOutput = {
   render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
 };
 
-const pageId = { type: 'string', description: 'Page id from bidi_list_pages.' };
+const pageId = { type: 'string', description: 'Page id from bidi_list_pages. Omit to use the last page the model touched.' };
 
 /** Build one standard tool definition. */
 function tool(name, description, parameters, run, extra = {}) {

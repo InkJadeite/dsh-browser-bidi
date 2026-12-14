@@ -10,6 +10,10 @@
 
 **组合工具（`web_*`）**：把常用多步操作压成一次调用。
 
+带页面的工具都可以省略 `pageId`：默认用模型最后触碰的页，只有一个页时直接用它；
+多页且没有“最后触碰”记录时会明确报错，而不是猜。`bidi_wait` 只做 `ms` 纯延时
+时连页面都不需要。
+
 | 工具 | 一次完成 |
 | --- | --- |
 | `web_open` | 新开/复用页面 → 导航 → 等待 → 可选快照/正文 |
@@ -76,6 +80,41 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 - `bidi_watch`：给页面（或某个 CSS 选择器）建一个内容基线，之后 `check` 返回是否变化及变化前后的标题/URL/文本摘要，`wait` 会阻塞到下一次变化，`list`/`remove`/`clear` 管理监视项。
 - 任何带 `pageId` 的工具调用，如果期间 URL 或标题发生变化（重定向、客户端跳转），结果里会多一个 `pageChanged: { from, to }`。
 
+## 侧栏实时画面
+
+插件在右侧栏注册一个「浏览器」页：装了 `dsh-better-sidebar` 时走它的
+`registerTab`，否则走官方 `sidebarRightTabs` 的原生类型；两条路共用同一个面板。
+
+Host 侧新增三条路由，和设置页路由一样由 `connection` 鉴权：
+
+| 路由 | 作用 |
+| --- | --- |
+| `GET /dsh-browser-bidi/live/state` | 运行状态、页面列表、当前页、视口尺寸；顺带读一次 `document.title` / `location.href`，所以纯点击造成的标题变化也能看到 |
+| `GET /dsh-browser-bidi/live/frame` | 捕获当前视口的一帧 JPEG（不落盘），并发请求会合并，120ms 内复用上一帧 |
+| `POST /dsh-browser-bidi/live/action` | `launch` / `new` / `close` / `navigate` / `back` / `forward` / `reload` / `click` / `wheel` / `key` / `type` / `element` |
+
+画面按约 850ms 轮询，只在页签可见且浏览器已运行时拉帧。地址栏只接受 HTTP(S)，
+没写 scheme 会补 `https://`；导航、后退/前进/刷新、点击、滚轮、按键和文本输入
+都走这里，不依赖模型的工具调用。浏览器标签页就是页面本身：`new` 新开一页，
+`close` 关一页，面板用标签条切换；`pageId` 省略时服务端用最后触碰的页面，
+只有手动切到别的标签才需要带上。
+
+**引用元素**：点「引用元素」后，下一次画面点击走 `element`，返回
+`{tag, role, name, text, selector, title, url}`。客户端把它作为 `bidi-element`
+引用 chip 插进当前会话输入框；chip 标签带页面标题和元素名，发送时由注册的
+codec 展开成“页面 + 元素 + 选择器”的纯文本。没有会话输入框时退回剪贴板。
+
+**页面变化摘要**：动作前后各取一次 URL/标题/可见 dialog 标签，返回
+`pageDiff`，例如 `{title:{from,to}, dialogs:{added:["预览版说明"]}}`。
+它故意只给原始字符串和扁平数组，不转 Markdown、不展开节点树；需要结构时
+继续用 `bidi_state` / `bidi_snapshot`。
+
+**接管与 hover 的边界**：面板只转发显式的点击、滚轮和键盘，画面上的鼠标移动
+从不转发。因此人在面板里划过画面不会改页面 hover，模型的 `bidi_hover` 也不会
+被面板抢走。默认从面板启动的是**无头隔离实例**；有头窗口里的物理鼠标会产生
+自己的 `mousemove` 并覆盖模型的 hover，这是浏览器主窗口本身的输入，面板无法
+屏蔽——需要真实窗口时显式点「打开可见窗口」，输入仍建议走面板。
+
 ## 中间层
 
 每次工具调用都经过 `src/pipeline.mjs`：租约检查 → 分发 → 缓存/轨迹。被标记为可缓存的只读结果在 5 秒内可复用；轨迹默认只记工具名、页、耗时，不记原始参数，设置 `traceFile` 后以 JSONL 追加。
@@ -125,6 +164,7 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 - **文件对话框**：插件的上传不打开系统选择框；如果页面把选择框做在跨域 iframe 或原生插件里，只能得到「找不到文件输入框」的错误。下载目录在运行时设置失败（Firefox < 149）时，配置的目录仍会通过 profile 预置生效，但需要重启浏览器。
 - **沙箱不是内核边界**：门禁按调用会话的策略检查路径，与内置文件工具一致；它不隔离浏览器进程本身的文件访问。
 - **登录态**：默认 profile 是全新的，不共享日常浏览器 cookie；要共用登录态，可把 `profilePath` 指向已登录的 profile，但前提是那个 profile 没有被另一个 Firefox 占用。
+- **有头窗口的物理输入**：有头模式下，真实鼠标在主窗口里的移动会改变页面 hover，可能覆盖模型刚做的 `bidi_hover`；侧栏只保证自己不转发 hover，不能屏蔽主窗口。需要模型独占指针时用无头实例。
 
 ## 安装
 

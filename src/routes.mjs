@@ -18,6 +18,18 @@ function sendJson(res, status, body) {
   res.end(text);
 }
 
+function sendImage(res, frame) {
+  const buffer = Buffer.from(frame.data, 'base64');
+  res.writeHead(200, {
+    'content-type': frame.format === 'jpeg' ? 'image/jpeg' : 'image/png',
+    'content-length': buffer.length,
+    'cache-control': 'no-store, private',
+    'x-content-type-options': 'nosniff',
+    'x-bidi-captured-at': String(frame.capturedAt),
+  });
+  res.end(buffer);
+}
+
 async function readJson(req) {
   let size = 0;
   const chunks = [];
@@ -42,7 +54,7 @@ async function readJson(req) {
  * and Connection's `requestRejection` no longer exists, so the gate is the
  * platform's own route admission.
  */
-export function registerRoutes({ ctx, host, browser, getConfig, logger }) {
+export function registerRoutes({ ctx, host, browser, live, getConfig, logger }) {
   const installer = createInstaller({ getConfig, logger });
 
   const route = (path, handler) => host.effect(() => host.webServer.register({
@@ -93,6 +105,29 @@ export function registerRoutes({ ctx, host, browser, getConfig, logger }) {
   route(`${PREFIX}/install-status`, async (req, res) => {
     if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
     sendJson(res, 200, { ok: true, install: installer.snapshot() });
+  });
+
+  route(`${PREFIX}/live/state`, async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    const url = new URL(req.url || '/', 'http://localhost');
+    sendJson(res, 200, await live.state({ pageId: url.searchParams.get('pageId') || undefined }));
+  });
+
+  route(`${PREFIX}/live/frame`, async (req, res) => {
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    const url = new URL(req.url || '/', 'http://localhost');
+    const frame = await live.frame({
+      pageId: url.searchParams.get('pageId') || undefined,
+      quality: url.searchParams.get('quality') || undefined,
+    });
+    sendImage(res, frame);
+  });
+
+  route(`${PREFIX}/live/action`, async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
+    const body = await readJson(req);
+    if (body === null) return sendJson(res, 400, { ok: false, error: 'body must be JSON' });
+    sendJson(res, 200, await live.action(body));
   });
 
   return installer;

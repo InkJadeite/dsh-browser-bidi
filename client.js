@@ -58,6 +58,57 @@ window.__ModuleLoader__.load({
       installFailed: '安装失败：',
       restartConfirm: '当前浏览器已在另一种模式下运行，重启会关闭它并丢失未保存的页面。',
       requestFailed: '请求失败：',
+      panelTitle: '浏览器',
+      panelDesc: '实时画面、网址栏和手动接管',
+      panelEmpty: '浏览器还没启动。',
+      panelStarting: '启动中…',
+      panelLaunchIsolated: '隔离启动（无头）',
+      panelLaunchHeaded: '打开可见窗口',
+      panelHeadedWarn: '可见窗口里的真实鼠标会盖住模型的 hover；要接管请用这个面板。',
+      panelPick: '引用元素',
+      panelPicking: '点选元素中…',
+      panelPickHint: '点一下画面里的元素，就加进当前输入框。',
+      panelPickInserted: '已加进输入框。',
+      panelPickCopied: '输入框用不了，元素信息已复制。',
+      panelPickNoInput: '当前会话没有可用的输入框。',
+      panelPageDiff: '页面变化：',
+      panelNewTab: '新建标签页',
+      panelCloseTab: '关闭标签页',
+      tagLink: '链接',
+      tagButton: '按钮',
+      tagInput: '输入框',
+      tagSelect: '下拉框',
+      tagImage: '图片',
+      tagHeading: '标题',
+      tagParagraph: '段落',
+      tagItem: '列表项',
+      tagPage: '页面',
+      tagArea: '区域',
+      tagForm: '表单',
+      tagTable: '表格',
+      tagIcon: '图标',
+      tagBlock: '区块',
+      tagText: '文字',
+      panelTakeover: '手动接管',
+      panelTakeoverOff: '仅观看',
+      panelTakeoverOn: '接管中',
+      panelHint: '点一下画面就能打字；鼠标移动不会传给页面，模型的 hover 不会抢你的指针。',
+      panelAddress: '网址',
+      panelGo: '前往',
+      panelBack: '后退',
+      panelForward: '前进',
+      panelReload: '刷新',
+      panelPages: '页面',
+      panelNoPage: '还没有页面。输入网址后点「前往」。',
+      panelNoFrame: '等待画面…',
+      panelFrameError: '拿不到画面。',
+      panelStateError: '拿不到页面状态：',
+      panelActionError: '操作失败：',
+      panelStatusHeadless: '运行中 · 无头',
+      panelStatusHeaded: '运行中 · 有头',
+      panelStatusStopped: '未运行',
+      panelSending: '处理中…',
+      panelUntitled: '（无标题）',
     };
     const en = {
       title: 'Bidi browser control',
@@ -103,6 +154,57 @@ window.__ModuleLoader__.load({
       installFailed: 'Install failed: ',
       restartConfirm: 'The browser is running in the other mode. Restarting closes it and any unsaved pages.',
       requestFailed: 'Request failed: ',
+      panelTitle: 'Browser',
+      panelDesc: 'Live view, address bar and manual takeover',
+      panelEmpty: 'The browser is not running.',
+      panelStarting: 'Starting…',
+      panelLaunchIsolated: 'Start isolated (headless)',
+      panelLaunchHeaded: 'Open visible window',
+      panelHeadedWarn: "A real mouse in the visible window can cover the model's hover; use this panel to take over.",
+      panelPick: 'Reference element',
+      panelPicking: 'Picking an element…',
+      panelPickHint: 'Click an element in the view to add it to the input box.',
+      panelPickInserted: 'Added to the input box.',
+      panelPickCopied: 'No input box here; the element info was copied.',
+      panelPickNoInput: 'This session has no usable input box.',
+      panelPageDiff: 'Page changed: ',
+      panelNewTab: 'New tab',
+      panelCloseTab: 'Close tab',
+      tagLink: 'link',
+      tagButton: 'button',
+      tagInput: 'input',
+      tagSelect: 'select',
+      tagImage: 'image',
+      tagHeading: 'heading',
+      tagParagraph: 'paragraph',
+      tagItem: 'list item',
+      tagPage: 'page',
+      tagArea: 'area',
+      tagForm: 'form',
+      tagTable: 'table',
+      tagIcon: 'icon',
+      tagBlock: 'block',
+      tagText: 'text',
+      panelTakeover: 'Take over',
+      panelTakeoverOff: 'View only',
+      panelTakeoverOn: 'Takeover',
+      panelHint: 'Click the view to type; mouse movement is never sent to the page, so model hovers never fight your pointer.',
+      panelAddress: 'Address',
+      panelGo: 'Go',
+      panelBack: 'Back',
+      panelForward: 'Forward',
+      panelReload: 'Reload',
+      panelPages: 'Page',
+      panelNoPage: 'No page yet. Enter an address and press Go.',
+      panelNoFrame: 'Waiting for the view…',
+      panelFrameError: 'Could not get the view.',
+      panelStateError: 'Could not get the page state: ',
+      panelActionError: 'Action failed: ',
+      panelStatusHeadless: 'Running · headless',
+      panelStatusHeaded: 'Running · headed',
+      panelStatusStopped: 'Not running',
+      panelSending: 'Working…',
+      panelUntitled: '(untitled)',
     };
 
     const FIELDS = [
@@ -146,6 +248,85 @@ window.__ModuleLoader__.load({
       status: { fontSize: 12, color: 'var(--dsw-alias-label-caption)', minHeight: 18 },
       error: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' },
       ok: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary)' },
+      panel: {
+        display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0,
+        background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)',
+      },
+      toolbar: {
+        display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+        padding: '6px 8px', borderBottom: '1px solid var(--dsw-alias-border-l3)',
+      },
+      tabStrip: {
+        display: 'flex', alignItems: 'flex-end', gap: 4, padding: '4px 8px 0',
+        borderBottom: '1px solid var(--dsw-alias-border-l3)',
+        overflowX: 'auto', overflowY: 'hidden',
+      },
+      tab: {
+        display: 'inline-flex', alignItems: 'center', gap: 4, flex: '0 0 auto',
+        maxWidth: 200, padding: '4px 8px', borderRadius: '8px 8px 0 0',
+        border: '1px solid var(--dsw-alias-border-l3)', borderBottom: 'none',
+        background: 'var(--dsw-alias-bg-layer-2)',
+        color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer', fontSize: 12,
+      },
+      tabActive: {
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)',
+      },
+      tabTitle: {
+        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 150,
+      },
+      tabClose: {
+        font: 'inherit', fontSize: 12, lineHeight: 1, padding: 0, width: 16, height: 16,
+        border: 'none', borderRadius: 4, background: 'transparent',
+        color: 'var(--dsw-alias-label-caption)', cursor: 'pointer',
+      },
+      tabAdd: {
+        font: 'inherit', fontSize: 14, lineHeight: 1, padding: '2px 8px', marginBottom: 3,
+        border: '1px solid var(--dsw-alias-border-l3)', borderRadius: 6,
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer',
+      },
+      iconBtn: {
+        font: 'inherit', fontSize: 14, lineHeight: 1, width: 28, height: 28, padding: 0,
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8,
+        border: '1px solid var(--dsw-alias-border-l3)', background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)', cursor: 'pointer',
+      },
+      takeoverBtn: {
+        font: 'inherit', fontSize: 12, lineHeight: 1, height: 28, padding: '0 10px', borderRadius: 8,
+        border: '1px solid var(--dsw-alias-border-l3)', background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer', whiteSpace: 'nowrap',
+      },
+      takeoverOn: {
+        border: '1px solid var(--dsw-alias-button-primary-fill)',
+        background: 'var(--dsw-alias-button-primary-fill)',
+        color: 'var(--dsw-alias-label-primary-inverted)',
+      },
+      panelInput: {
+        font: 'inherit', fontSize: 12, height: 28, padding: '0 8px', borderRadius: 8,
+        border: '1px solid var(--dsw-alias-border-l3)',
+        background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)',
+        minWidth: 80, flex: '1 1 120px', boxSizing: 'border-box',
+      },
+      view: {
+        flex: 1, minHeight: 120, overflow: 'auto', position: 'relative',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'var(--dsw-alias-bg-layer-2)', outline: 'none',
+      },
+      frame: {
+        display: 'block', maxWidth: '100%', maxHeight: '100%',
+        width: 'auto', height: 'auto', margin: 'auto', userSelect: 'none',
+      },
+      panelFooter: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+        padding: '4px 8px', borderTop: '1px solid var(--dsw-alias-border-l3)',
+        fontSize: 11, color: 'var(--dsw-alias-label-caption)', minHeight: 24,
+      },
+      panelEmptyBox: {
+        flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center',
+        justifyContent: 'center', gap: 10, padding: 20, textAlign: 'center',
+        fontSize: 12, color: 'var(--dsw-alias-label-secondary)',
+      },
     };
 
     /** One JSON request against this plugin's host routes. */
@@ -162,6 +343,534 @@ window.__ModuleLoader__.load({
       const [snap, setSnap] = React.useState(form.getSnapshot());
       React.useEffect(() => form.subscribe(() => setSnap(form.getSnapshot())), [form]);
       return snap;
+    }
+
+    const SPECIAL_KEYS = {
+      Enter: 'Enter', Backspace: 'Backspace', Tab: 'Tab', Escape: 'Escape',
+      Delete: 'Delete', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
+      ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', Home: 'Home', End: 'End',
+      PageUp: 'PageUp', PageDown: 'PageDown',
+    };
+
+    function GlobeIcon(props) {
+      const size = props && props.size ? props.size : 16;
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none',
+        stroke: 'currentColor', strokeWidth: 1.2, 'aria-hidden': true,
+        style: { display: 'block' },
+      },
+        h('circle', { cx: 8, cy: 8, r: 5.6 }),
+        h('path', { d: 'M2.6 8h10.8M8 2.4c2.4 2.4 2.4 8.8 0 11.2M8 2.4c-2.4 2.4-2.4 8.8 0 11.2' }));
+    }
+
+    const PAGE_POLL_MS = 2200;
+    const FRAME_POLL_MS = 850;
+    const ELEMENT_SOURCE = 'bidi-element';
+
+    function tagLabel(tag, t) {
+      const key = {
+        a: 'tagLink', button: 'tagButton', input: 'tagInput', textarea: 'tagInput',
+        select: 'tagSelect', img: 'tagImage', h1: 'tagHeading', h2: 'tagHeading',
+        h3: 'tagHeading', h4: 'tagHeading', h5: 'tagHeading', h6: 'tagHeading',
+        p: 'tagParagraph', li: 'tagItem', body: 'tagPage', html: 'tagPage',
+        main: 'tagArea', nav: 'tagArea', form: 'tagForm', table: 'tagTable',
+        path: 'tagIcon', svg: 'tagIcon', g: 'tagIcon', use: 'tagIcon',
+        circle: 'tagIcon', rect: 'tagIcon', div: 'tagBlock', span: 'tagText',
+      }[String(tag || '').toLowerCase()];
+      return key && typeof t === 'function' ? t(key) : (tag || 'element');
+    }
+
+    function elementLabel(element, t) {
+      const tag = (element && element.tag) || 'element';
+      const name = String((element && (element.name || element.text)) || '')
+        .replace(/\s+/g, ' ').trim().slice(0, 40);
+      const label = tagLabel(tag, t);
+      const core = tag === 'body' || tag === 'html'
+        ? label
+        : (name ? `${label} "${name}"` : label);
+      let where = String((element && element.title) || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!where && element && element.url) {
+        try { where = new URL(element.url).host; } catch { where = ''; }
+      }
+      return where ? `${where} · ${core}` : core;
+    }
+
+    function elementModelText(element) {
+      const lines = [`[浏览器元素] <${(element && element.tag) || '?'}>`];
+      if (element && element.role) lines.push(`role: ${element.role}`);
+      if (element && element.name) lines.push(`name: ${element.name}`);
+      if (element && element.text) lines.push(`text: ${element.text}`);
+      if (element && element.selector) lines.push(`selector: ${element.selector}`);
+      if (element && element.title) lines.push(`pageTitle: ${element.title}`);
+      if (element && element.url) lines.push(`page: ${element.url}`);
+      return lines.join('\n');
+    }
+
+    function elementFromRef(ref) {
+      try { return JSON.parse(String(ref)); } catch { return { tag: String(ref) }; }
+    }
+
+    function diffLines(diff) {
+      const parts = [];
+      if (diff.url) parts.push(diff.url.to);
+      if (diff.title) parts.push(diff.title.to);
+      if (diff.dialogs && diff.dialogs.added && diff.dialogs.added.length) {
+        parts.push(`+${diff.dialogs.added.join(' / ')}`);
+      }
+      if (diff.dialogs && diff.dialogs.removed && diff.dialogs.removed.length) {
+        parts.push(`-${diff.dialogs.removed.join(' / ')}`);
+      }
+      return parts.join(' · ');
+    }
+
+    /**
+     * Add one browser element as a reference chip. DSH exposes this through
+     * `sessions.scope(sessionId)` + the `slash/input-insert-reference`
+     * scoped event; the source registered in apply() supplies the model text.
+     */
+    function insertElementReference(ctx, scope, element, t) {
+      const sessionId = scope && scope.sessionId;
+      if (!ctx || !sessionId) return { ok: false, message: 'no session scope' };
+      const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : null;
+      const conversation = typeof ctx.get === 'function' ? ctx.get('conversation') : null;
+      if (!sessions || typeof sessions.scope !== 'function' || !conversation || !conversation.input) {
+        return { ok: false, message: 'conversation service unavailable' };
+      }
+      const actx = sessions.scope(sessionId);
+      if (!actx) return { ok: false, message: 'session scope unavailable' };
+      let input;
+      try { input = conversation.input.for(actx); } catch (error) {
+        return { ok: false, message: String(error && error.message ? error.message : error) };
+      }
+      const before = input.state.getSnapshot();
+      if (before.phase !== 'plain' && before.phase !== 'claimed') {
+        return { ok: false, message: 'composer is busy' };
+      }
+      const chipExtra = (before.occurrences || [])
+        .reduce((total, item) => total + Math.max(1, item.length || 1) - 1, 0);
+      const detectEnd = input.projection && input.projection.detectText
+        ? input.projection.detectText.length
+        : Math.max(0, before.draft.length - chipExtra);
+      const ref = JSON.stringify(element);
+      actx.emit('slash/input-insert-reference', {
+        reference: {
+          source: ELEMENT_SOURCE,
+          ref,
+          label: elementLabel(element, t),
+          clipboardText: elementLabel(element, t),
+        },
+        span: { draftRev: before.draftRev, start: detectEnd, end: detectEnd },
+      });
+      const after = input.state.getSnapshot();
+      if (after.draftRev === before.draftRev) return { ok: false, message: 'composer refused insertion' };
+      try { input.focus(); } catch { /* focus is cosmetic */ }
+      return { ok: true };
+    }
+
+    /**
+     * Live browser view in the right sidebar. The screenshot is polled from
+     * this plugin's Host routes; takeover forwards only explicit clicks,
+     * wheels and keys. Pointer movement is deliberately not forwarded, so a
+     * model `bidi_hover` and the human's local mouse cannot fight.
+     */
+    function BrowserPanel(props) {
+      const t = props.t;
+      const visible = props.visible !== false;
+      const [snap, setSnap] = React.useState(null);
+      const [pageId, setPageId] = React.useState(null);
+      const [frame, setFrame] = React.useState({ src: null, w: 0, h: 0, at: 0 });
+      const [takeover, setTakeover] = React.useState(false);
+      const [picking, setPicking] = React.useState(false);
+      const [address, setAddress] = React.useState('');
+      const [busy, setBusy] = React.useState('');
+      const [notice, setNotice] = React.useState(null);
+      const viewRef = React.useRef(null);
+      const imgRef = React.useRef(null);
+      const addressRef = React.useRef(null);
+      const manualPage = React.useRef(false);
+      const inflight = React.useRef(false);
+      const typeBuffer = React.useRef('');
+      const typeTimer = React.useRef(null);
+      const lastWheel = React.useRef(0);
+      const pageIdRef = React.useRef(null);
+      const activePageIdRef = React.useRef(null);
+      const frameRef = React.useRef(frame);
+      const actRef = React.useRef(null);
+      pageIdRef.current = pageId;
+      activePageIdRef.current = snap && snap.activePageId;
+      frameRef.current = frame;
+
+      const activePage = React.useMemo(() => {
+        const pages = (snap && snap.pages) || [];
+        return pages.find((page) => page.id === pageId) || null;
+      }, [snap, pageId]);
+      const activeUrl = activePage ? activePage.url : '';
+      const capturable = Boolean(activePage && activePage.url && !/^about:/i.test(activePage.url));
+
+      const act = async (action, payload) => {
+        setBusy(action);
+        setNotice(null);
+        try {
+          const targetPage = pageIdRef.current && pageIdRef.current !== activePageIdRef.current
+            ? pageIdRef.current
+            : undefined;
+          const data = await api('/live/action', {
+            method: 'POST',
+            body: JSON.stringify({ action, ...(targetPage ? { pageId: targetPage } : {}), ...(payload || {}) }),
+          });
+          if (data.state) setSnap(data.state);
+          if (action === 'navigate' && data.result && data.result.pageId) {
+            manualPage.current = true;
+            setPageId(data.result.pageId);
+          }
+          if (data.pageDiff) {
+            const text = diffLines(data.pageDiff);
+            if (text) setNotice({ kind: 'diff', text: t('panelPageDiff') + text });
+          }
+          return data;
+        } catch (error) {
+          setNotice({ kind: 'action', text: t('panelActionError') + String(error && error.message ? error.message : error) });
+          return null;
+        } finally {
+          setBusy('');
+        }
+      };
+      actRef.current = act;
+
+      React.useEffect(() => {
+        if (!visible) return undefined;
+        let cancelled = false;
+        const load = async () => {
+          try {
+            const data = await api('/live/state');
+            if (cancelled) return;
+            setSnap(data);
+            setPageId((previous) => {
+              const pages = data.pages || [];
+              if (manualPage.current && previous && pages.some((page) => page.id === previous)) return previous;
+              return data.activePageId || (pages[0] ? pages[0].id : null);
+            });
+          } catch (error) {
+            if (cancelled) return;
+            setSnap((previous) => ({
+              ...(previous || {}),
+              ok: false, running: false,
+              error: t('panelStateError') + String(error && error.message ? error.message : error),
+            }));
+          }
+        };
+        void load();
+        const timer = setInterval(() => { void load(); }, PAGE_POLL_MS);
+        return () => { cancelled = true; clearInterval(timer); };
+      }, [visible, t]);
+
+      React.useEffect(() => {
+        const input = addressRef.current;
+        if (!input || document.activeElement === input) return;
+        if (activeUrl) setAddress(activeUrl);
+      }, [activeUrl]);
+
+      React.useEffect(() => {
+        setFrame({ src: null, w: 0, h: 0, at: 0 });
+      }, [pageId]);
+
+      React.useEffect(() => {
+        if (!visible || !snap || !snap.running || !capturable) return undefined;
+        let cancelled = false;
+        const tick = () => {
+          if (cancelled || inflight.current) return;
+          inflight.current = true;
+          const targetPage = pageIdRef.current && pageIdRef.current !== activePageIdRef.current
+            ? pageIdRef.current
+            : '';
+          const query = `t=${Date.now()}&quality=0.62${targetPage ? `&pageId=${encodeURIComponent(targetPage)}` : ''}`;
+          const url = `${API}/live/frame?${query}`;
+          const image = new Image();
+          image.onload = () => {
+            inflight.current = false;
+            if (cancelled) return;
+            setFrame({ src: url, w: image.naturalWidth, h: image.naturalHeight, at: Date.now() });
+            setNotice((current) => (current && current.kind === 'frame' ? null : current));
+          };
+          image.onerror = () => {
+            inflight.current = false;
+            if (cancelled) return;
+            setNotice({ kind: 'frame', text: t('panelFrameError') });
+          };
+          image.src = url;
+        };
+        tick();
+        const timer = setInterval(tick, FRAME_POLL_MS);
+        return () => {
+          cancelled = true;
+          inflight.current = false;
+          clearInterval(timer);
+        };
+      }, [visible, pageId, snap && snap.running, capturable, t]);
+
+      const flushType = () => {
+        if (typeTimer.current) {
+          clearTimeout(typeTimer.current);
+          typeTimer.current = null;
+        }
+        const text = typeBuffer.current;
+        typeBuffer.current = '';
+        if (text) void actRef.current('type', { text });
+      };
+
+      React.useEffect(() => () => {
+        if (typeTimer.current) clearTimeout(typeTimer.current);
+      }, []);
+
+      React.useEffect(() => {
+        const element = viewRef.current;
+        if (!element || !takeover || !visible) return undefined;
+        const onWheel = (event) => {
+          const img = imgRef.current;
+          const current = frameRef.current;
+          if (!img || !current.w) return;
+          event.preventDefault();
+          const now = Date.now();
+          if (now - lastWheel.current < 60) return;
+          lastWheel.current = now;
+          const rect = img.getBoundingClientRect();
+          const x = (event.clientX - rect.left) * current.w / Math.max(1, rect.width);
+          const y = (event.clientY - rect.top) * current.h / Math.max(1, rect.height);
+          void actRef.current('wheel', { x, y, dx: event.deltaX, dy: event.deltaY });
+        };
+        element.addEventListener('wheel', onWheel, { passive: false });
+        return () => element.removeEventListener('wheel', onWheel);
+      }, [takeover, visible]);
+
+      const pointOf = (event) => {
+        const img = imgRef.current;
+        const current = frame;
+        if (!img || !current.w || !current.h) return null;
+        const rect = img.getBoundingClientRect();
+        const x = (event.clientX - rect.left) * current.w / Math.max(1, rect.width);
+        const y = (event.clientY - rect.top) * current.h / Math.max(1, rect.height);
+        if (x < 0 || y < 0 || x > current.w || y > current.h) return null;
+        return { x, y };
+      };
+
+      const pickElement = async (point) => {
+        setPicking(false);
+        const data = await act('element', point);
+        const element = data && data.result && data.result.element;
+        if (!element) return;
+        const outcome = insertElementReference(props.ctx, props.scope, element, t);
+        if (outcome.ok) {
+          setNotice({ kind: 'ok', text: t('panelPickInserted') });
+          return;
+        }
+        let copied = false;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(elementModelText(element));
+            copied = true;
+          }
+        } catch { /* clipboard may be unavailable */ }
+        setNotice({
+          kind: 'action',
+          text: copied ? t('panelPickCopied') : `${t('panelPickNoInput')} ${outcome.message || ''}`.trim(),
+        });
+      };
+
+      const onClick = (event) => {
+        if (!takeover && !picking) return;
+        const point = pointOf(event);
+        if (!point) return;
+        event.preventDefault();
+        viewRef.current?.focus();
+        if (picking) {
+          void pickElement(point);
+          return;
+        }
+        void act('click', {
+          ...point,
+          button: event.button === 2 ? 'right' : 'left',
+          clickCount: event.detail >= 2 ? 2 : 1,
+        });
+      };
+
+      const onKeyDown = (event) => {
+        if (!takeover || event.isComposing) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+          if (event.key.length === 1) {
+            event.preventDefault();
+            flushType();
+            const modifiers = [
+              event.ctrlKey ? 'ctrl' : '',
+              event.metaKey ? 'meta' : '',
+              event.altKey ? 'alt' : '',
+            ].filter(Boolean);
+            void act('key', { key: [...modifiers, event.key].join('+') });
+          }
+          return;
+        }
+        const special = SPECIAL_KEYS[event.key];
+        if (special) {
+          event.preventDefault();
+          flushType();
+          void act('key', { key: special });
+          return;
+        }
+        if (event.key.length === 1) {
+          event.preventDefault();
+          typeBuffer.current += event.key;
+          if (!typeTimer.current) {
+            typeTimer.current = setTimeout(() => {
+              typeTimer.current = null;
+              flushType();
+            }, 80);
+          }
+        }
+      };
+
+      const newTab = async () => {
+        const data = await act('new', {});
+        if (data && data.result && data.result.pageId) {
+          manualPage.current = true;
+          setPageId(data.result.pageId);
+        }
+      };
+
+      const closeTab = async (id) => {
+        const data = await act('close', { pageId: id });
+        if (data) {
+          setPageId((previous) => (previous === id ? null : previous));
+        }
+      };
+
+      const go = async () => {
+        const url = address.trim();
+        if (!url) return;
+        if (!snap || !snap.running) {
+          const started = await act('launch', { isolated: true });
+          if (!started) return;
+        }
+        await act('navigate', { url });
+      };
+
+      const statusText = !snap
+        ? t('checking')
+        : (snap.running
+          ? (snap.headless === false ? t('panelStatusHeaded') : t('panelStatusHeadless'))
+          : t('panelStatusStopped'));
+      const pages = (snap && snap.pages) || [];
+      const noticeText = notice && notice.text
+        ? notice.text
+        : (busy ? `${t('panelSending')} ${busy}` : null);
+      const hintText = picking
+        ? t('panelPickHint')
+        : (snap && snap.running && snap.headless === false
+          ? t('panelHeadedWarn')
+          : (takeover ? t('panelHint') : t('panelTakeoverOff')));
+
+      return h('div', { style: S.panel },
+        h('div', { style: S.toolbar },
+          h('button', {
+            type: 'button', style: S.iconBtn, title: t('panelBack'), 'aria-label': t('panelBack'),
+            disabled: Boolean(busy) || !pages.length,
+            onClick: () => act('back'),
+          }, '‹'),
+          h('button', {
+            type: 'button', style: S.iconBtn, title: t('panelForward'), 'aria-label': t('panelForward'),
+            disabled: Boolean(busy) || !pages.length,
+            onClick: () => act('forward'),
+          }, '›'),
+          h('button', {
+            type: 'button', style: S.iconBtn, title: t('panelReload'), 'aria-label': t('panelReload'),
+            disabled: Boolean(busy) || !pages.length,
+            onClick: () => act('reload'),
+          }, '↻'),
+          h('input', {
+            ref: addressRef, style: S.panelInput, value: address,
+            placeholder: t('panelAddress'), 'aria-label': t('panelAddress'),
+            onChange: (event) => setAddress(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void go();
+              }
+            },
+          }),
+          h('button', {
+            type: 'button', style: S.iconBtn, title: t('panelGo'), 'aria-label': t('panelGo'),
+            disabled: Boolean(busy),
+            onClick: () => { void go(); },
+          }, '➜'),
+          h('button', {
+            type: 'button', 'aria-pressed': takeover,
+            style: takeover ? { ...S.takeoverBtn, ...S.takeoverOn } : S.takeoverBtn,
+            title: t('panelTakeover'),
+            onClick: () => {
+              setTakeover((value) => {
+                if (!value) setTimeout(() => viewRef.current?.focus(), 0);
+                return !value;
+              });
+            },
+          }, takeover ? t('panelTakeoverOn') : t('panelTakeoverOff')),
+          h('button', {
+            type: 'button', 'aria-pressed': picking,
+            style: picking ? { ...S.takeoverBtn, ...S.takeoverOn } : S.takeoverBtn,
+            title: t('panelPickHint'),
+            disabled: !capturable || Boolean(busy),
+            onClick: () => setPicking((value) => !value),
+          }, picking ? t('panelPicking') : t('panelPick'))),
+
+        pages.length > 0 && h('div', { style: S.tabStrip },
+          ...pages.map((page) => h('div', {
+            key: page.id,
+            style: page.id === pageId ? { ...S.tab, ...S.tabActive } : S.tab,
+            title: page.title || page.url || t('panelUntitled'),
+            onClick: () => {
+              manualPage.current = true;
+              setPageId(page.id);
+            },
+          },
+            h('span', { style: S.tabTitle }, page.title || page.url || t('panelUntitled')),
+            h('button', {
+              type: 'button', style: S.tabClose, title: t('panelCloseTab'), 'aria-label': t('panelCloseTab'),
+              onClick: (event) => { event.stopPropagation(); void closeTab(page.id); },
+            }, '×'))),
+          h('button', {
+            type: 'button', style: S.tabAdd, title: t('panelNewTab'), 'aria-label': t('panelNewTab'),
+            onClick: () => { void newTab(); },
+          }, '+')),
+
+        (snap && snap.running && capturable && frame.src)
+          ? h('div', {
+            ref: viewRef, tabIndex: 0,
+            style: { ...S.view, cursor: (takeover || picking) ? 'crosshair' : 'default' },
+            onPointerDown: () => viewRef.current?.focus(),
+            onClick,
+            onContextMenu: (event) => { if (takeover || picking) event.preventDefault(); },
+            onKeyDown,
+          }, h('img', {
+            ref: imgRef, src: frame.src, alt: '',
+            draggable: false, style: S.frame,
+          }))
+          : h('div', { style: S.panelEmptyBox },
+            h('div', null, snap && snap.running
+              ? (capturable ? t('panelNoFrame') : t('panelNoPage'))
+              : t('panelEmpty')),
+            (!snap || !snap.running) && h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, width: 'min(260px, 100%)' } },
+              h('button', {
+                type: 'button', style: { ...S.button, width: '100%', borderColor: 'var(--dsw-alias-button-primary-fill)' },
+                disabled: Boolean(busy),
+                onClick: () => { void act('launch', { isolated: true }); },
+              }, busy === 'launch' ? t('panelStarting') : t('panelLaunchIsolated')),
+              h('button', {
+                type: 'button', style: { ...S.button, width: '100%' },
+                disabled: Boolean(busy),
+                onClick: () => { void act('launch', { headed: true }); },
+              }, t('panelLaunchHeaded')))),
+
+        h('div', { style: S.panelFooter },
+          h('span', { style: notice && (notice.kind === 'error' || notice.kind === 'action') ? S.error : S.hint },
+            noticeText || hintText),
+          h('span', null, `${statusText}${frame.at ? ` · ${new Date(frame.at).toLocaleTimeString()}` : ''}`)));
     }
 
     function SettingsPage(props) {
@@ -380,12 +1089,109 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'browser-bidi: dictionaries');
         const t = ctx.locale.bind(NS);
         const form = ctx.configForms.get(ENTRY_ID);
-        if (!form) return;
-        ctx.effect(() => ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-          name: 'plugins.row.config',
-          key: ROW_KEY,
-          locale: NS,
-        }, (props) => h(SettingsPage, { ...props, form, t: props.t || t }))), 'browser-bidi: settings page');
+        if (form) {
+          ctx.effect(() => ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+            name: 'plugins.row.config',
+            key: ROW_KEY,
+            locale: NS,
+          }, (props) => h(SettingsPage, { ...props, form, t: props.t || t }))), 'browser-bidi: settings page');
+        }
+
+        // A reference chip needs a registered source with a codec, otherwise
+        // sending a draft that contains it is rejected. The source has no
+        // @-menu candidates; the panel inserts it programmatically.
+        ctx.inject(['inputTriggers'], (triggerCtx) => {
+          const triggers = triggerCtx.get('inputTriggers') || triggerCtx.inputTriggers;
+          if (!triggers || typeof triggers.registerSource !== 'function') return;
+          triggerCtx.effect(() => triggers.registerSource({
+            trigger: '@',
+            name: ELEMENT_SOURCE,
+            order: 90,
+            showGroupTitle: false,
+            candidates: async () => [],
+            onPick: () => undefined,
+            codec: {
+              clipboardText: (ref) => elementLabel(elementFromRef(ref), t),
+              serialize: async (ref) => elementModelText(elementFromRef(ref)),
+            },
+          }), 'browser-bidi: element reference source');
+        });
+
+        // The sidebar tab has two doors, same as dsh-ide-git: better-sidebar
+        // owns the native right column when it is loaded, and a host without
+        // it gets the official `sidebarRightTabs` seats directly. Registering
+        // both would draw the panel twice, so a late better-sidebar takes the
+        // native seats down and a full unload puts them back.
+        const NATIVE_ID = 'dsh-browser-bidi:browser';
+        const NATIVE_KIND = 'browser-bidi';
+        let nativeFiber = null;
+        let hostedByBetterSidebar = false;
+
+        const hostNatively = () => {
+          if (nativeFiber !== null) return;
+          nativeFiber = ctx.inject(['sidebarRightTabs', 'slots'], (nativeCtx) => {
+            const tabs = nativeCtx.get('sidebarRightTabs');
+            const slots = nativeCtx.get('slots');
+            if (!tabs || typeof tabs.register !== 'function') return;
+            if (!slots || typeof slots.inject !== 'function') return;
+            nativeCtx.effect(() => {
+              const offType = tabs.register({
+                id: NATIVE_ID,
+                kind: NATIVE_KIND,
+                title: () => t('panelTitle'),
+                keepMounted: true,
+                guide: [{
+                  id: 'browser-bidi',
+                  order: 40,
+                  title: () => t('panelTitle'),
+                  description: () => t('panelDesc'),
+                  icon: (iconProps) => h(GlobeIcon, { size: (iconProps && iconProps.size) || 16 }),
+                }],
+              });
+              const offBody = slots.inject('sidebar.right.pane.tab', () => slots.register({
+                name: 'sidebar.right.pane.tab',
+                key: NATIVE_ID,
+              }, (tabProps) => h(BrowserPanel, { ...tabProps, t })));
+              return () => {
+                try { offBody() } catch { /* already gone */ }
+                try { offType() } catch { /* already gone */ }
+              };
+            }, 'browser-bidi: native sidebar tab');
+          });
+        };
+
+        ctx.inject(['betterSidebar'], (tabCtx) => {
+          const betterSidebar = tabCtx.get('betterSidebar') || tabCtx.betterSidebar;
+          if (!betterSidebar || typeof betterSidebar.registerTab !== 'function') return;
+          hostedByBetterSidebar = true;
+          if (nativeFiber !== null) {
+            try { nativeFiber.dispose?.(); } catch { /* already gone */ }
+            nativeFiber = null;
+          }
+          tabCtx.effect(() => {
+            const off = betterSidebar.registerTab({
+              id: NATIVE_ID,
+              title: () => t('panelTitle'),
+              description: () => t('panelDesc'),
+              icon: (size) => h(GlobeIcon, { size: size || 16 }),
+              order: 40,
+              single: true,
+              component: (tabProps) => h(BrowserPanel, {
+                visible: tabProps.visible,
+                ctx: tabProps.ctx,
+                scope: tabProps.scope,
+                t,
+              }),
+            });
+            return () => {
+              try { off() } catch { /* already gone */ }
+              hostedByBetterSidebar = false;
+              hostNatively();
+            };
+          }, 'browser-bidi: sidebar tab');
+        });
+
+        if (!hostedByBetterSidebar) hostNatively();
       },
     };
   },

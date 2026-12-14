@@ -781,6 +781,22 @@ export function stateExpression() {
   })()`;
 }
 
+/** Compact change signature: URL, title and visible dialog labels only. */
+export function signatureExpression() {
+  return `(() => {
+    ${PAGE_HELPERS}
+    const dialogs = [];
+    const nodes = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+    for (const el of nodes) {
+      if (dialogs.length >= 5) break;
+      if (!__visible(el)) continue;
+      const label = __name(el) || __joinText(el).slice(0, 120);
+      if (label && dialogs.indexOf(label) === -1) dialogs.push(label);
+    }
+    return JSON.stringify({ url: location.href, title: document.title, dialogs });
+  })()`;
+}
+
 /**
  * Scroll the window or a target container. `pages` is a fraction of the
  * viewport (or of the target's client height) added to dy.

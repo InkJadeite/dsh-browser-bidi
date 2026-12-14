@@ -1,52 +1,55 @@
 # dsh-browser-bidi
 
-**A browser plugin for DeepSeek Harness: launch a real Firefox and let the agent actually look, click, and type.**
+**A browser plugin for DeepSeek Harness: open a real Firefox and let the agent look at pages, click, and fill in forms itself.**
 
 No geckodriver, no Playwright wrapper. The plugin talks to Firefox over WebDriver BiDi,
-exposes pages, tabs, screenshots, uploads and downloads as ordinary tools, and lets the
-model drive the browser step by step.
+and turns pages, tabs, screenshots, uploads and downloads into plain tools the model can
+use step by step.
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![platform](https://img.shields.io/badge/platform-DSH%20Web%20GUI-6f42c1.svg)](#)
 [![firefox](https://img.shields.io/badge/Firefox-WebDriver%20BiDi-ff7139.svg)](https://firefox-source-docs.mozilla.org/remote/)
 
-> 中文读者请看 [README.md](./README.md)。
+> 中文读者请看 [README.md](./README.md).
 
 ---
 
 ## What it is
 
-Once installed, DSH gains a set of browser tools. The agent can start Firefox, open a
-page, read its text, click or fill fields by the stable `ref` from a snapshot, or fold a
-common flow such as open → navigate → wait → screenshot into a single `web_*` call.
+After install, DSH gains a set of browser tools. The agent can start Firefox, open a page,
+read its text, and click or fill fields using the `ref` from a snapshot. A common flow such
+as open page → navigate → wait → screenshot can also be folded into a single `web_*` call,
+so there are fewer round trips.
 
-A re-rendered `ref` is relocated automatically before an action, and
-click/fill accept a CSS selector or visible text directly, so a framework re-render no
-longer forces a fresh snapshot. `bidi_find` (DOM-wide search), `bidi_state` (focus,
-dialogs, loading, overlays) and `bidi_doctor` (self-check) cover the rest, plus
-DOM-stability waits, plain delays, same-origin iframe traversal, and screenshots with a
-`frameId`, JPEG quality or PNG downscaling.
+If a re-render makes a `ref` stale, it is relocated before the action runs. Click and fill
+also accept a CSS selector or visible text, so you don't always need a snapshot. There is
+`bidi_find` (search the whole page), `bidi_state` (a short summary of what the page looks
+like now) and `bidi_doctor` (self-check), plus waits for a steady DOM, plain delays,
+same-origin iframe traversal, and screenshots with `frameId`, JPEG quality and downscaling.
+
+Most page tools don't need a `pageId`: they use the page you touched last, or the only page
+if there is just one.
 
 Highlights:
 
 | Capability | What it does |
 | --- | --- |
 | Pages and tabs | Open, switch, close, go back/forward, reload — all as tools |
-| Snapshots | A `ref` tree; detached refs are relocated by role/text after a re-render |
-| Selector/text targeting | `bidi_find`, and click/fill accept CSS selectors or visible text (covers clickable divs a snapshot omits) |
-| Page state | `bidi_state` reports focus, dialogs, loading, overlays and scroll in one call |
-| Self-check | `bidi_doctor` checks the port, session, per-page round-trip, pending dialogs and downloads |
-| Upload / download | Protocol primitives instead of native file dialogs; writes pass the DSH file sandbox |
-| Page watches | Baseline a page or a selector, then ask "did it change?" or "wait for a change" |
+| Snapshots | Turns the page into a `ref` tree; after a re-render the ref finds its spot again by role/text |
+| Selector/text targeting | `bidi_find`, and click/fill take CSS selectors or visible text (covers clickable areas a snapshot may miss) |
+| Page state | `bidi_state` reports focus, dialogs, loading, overlays and scroll in one call — often enough without a screenshot |
+| Self-check | `bidi_doctor` checks the port, session, per-page round trips, pending dialogs and downloads |
+| Upload / download | Straight through the protocol, no native file dialogs; writes pass the DSH file sandbox |
+| Page watches | Baseline a page or a selector, then ask "did it change?" or "wait until it changes" |
 | Composite tools | `web_open` / `web_follow` / `web_act` / `web_read` / `web_find` / `web_capture` |
-| Multiple agents | Page leases hand one page to one agent and keep others out |
+| Multiple agents | Page leases give one page to one agent so they don't step on each other |
 
 Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile registers the
-common subset, now including find / state / doctor / press / hover / scroll / dialog; switch to
+common subset, including find / state / doctor / press / hover / scroll / dialog; switch to
 `full` in the settings page for everything.
 
 > This release targets **DSH 0.3.0-rc.1 and later 0.3.x** (`engines.dsh` declares
-> `^0.3.0-rc.1`); install 0.3.0 or older to run it on 0.2.x. The Node.js requirement
+> `^0.3.0-rc.1`); install 0.3.0 or older to run it on 0.2.x. The Node.js version
 > follows the DSH build it runs in.
 
 ## Install
@@ -66,7 +69,7 @@ common subset, now including find / state / doctor / press / hover / scroll / di
 
    You can also use **Plugins → Add plugin** and pick the folder.
 
-2. Restart DSH once so the Host half loads its configuration schema.
+2. Restart DSH once so the Host side loads its configuration.
 
 3. Open **Plugins → Bidi browser control** and click the `browser-bidi` plugin row to
    reach its settings. On first run, click "Install / locate browser" to make sure
@@ -81,17 +84,38 @@ common subset, now including find / state / doctor / press / hover / scroll / di
 > is wrong. The status line at the top of the settings page says whether a browser is
 > running and in which mode.
 
+## Sidebar live view
+
+With `dsh-better-sidebar` installed, the right sidebar gains a **Browser** page
+in its `+` menu and guide; it can also be opened from the official right sidebar.
+Both hosts render the same panel:
+
+- Live view with an address bar, back / forward / reload
+- Browser tabs inside the panel: `+` opens one, `×` closes one, switching keeps the view
+- A **manual takeover** switch: with it on, clicks, wheels and keys on the frame operate the page directly
+- **Reference element**: click an element in the frame to add a reference to the current
+  input box; it carries the page title and the element name
+- A one-line page-change summary after actions (URL, title, new dialogs); no page tree
+- Pointer movement over the frame is **never forwarded**, so hovering the panel
+  does not change the page's hover; model hover and your pointer stay separate
+
+The panel starts **isolated (headless)** by default: there is no browser main
+window, so a real mouse or window focus cannot steal the model's hover state.
+Use **Open visible window** when you want the real window — the physical mouse
+there can override the model's hover, so keep using the panel for takeover.
+
+![Right sidebar live view and element reference](./docs/preview.png)
+
 ## How it works
 
-The plugin does one job: translate DSH tool calls into WebDriver BiDi commands.
+The plugin does one job: let the model operate a real browser safely.
 
-- **One WebSocket data plane.** Firefox starts with `--remote-debugging-port`; the plugin
-  connects to `ws://127.0.0.1:<debugPort>/session` and every page operation goes through
-  that connection.
-- **Marionette only cleans up.** It is used when the client exits abnormally and leaves an
-  orphan BiDi session, not as the regular data channel.
-- **A middleware pass per call.** Every tool call crosses lease checks, dispatch, caching
-  and an optional JSONL trace; URL or title changes surface as `pageChanged`.
+- **One control connection.** After launching Firefox, the plugin opens one connection
+  and all page operations go through it.
+- **Cleanup on failure.** If the browser or client exits badly, the leftover session is
+  closed.
+- **One pass per call.** Every action crosses page leases, dispatch, caching and optional
+  tracing; a URL or title change is attached to the result.
 - **Writes respect the sandbox.** Uploads only read local files; downloads and screenshot
   saves are checked against the current session's DSH file policy and return the same
   denial marker as the built-in file tools.
