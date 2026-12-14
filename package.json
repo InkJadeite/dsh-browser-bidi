@@ -1,7 +1,7 @@
 {
   "name": "dsh-browser-bidi",
-  "version": "0.2.0",
-  "description": "DeepSeek Harness browser plugin: drive Firefox directly over WebDriver BiDi with page and tab control, snapshots, forms, uploads and downloads fenced by the DSH file sandbox, content watches, and composite web tools.",
+  "version": "0.6.0",
+  "description": "A DeepSeek Harness browser plugin: open Firefox, browse pages, take over from the sidebar and reference elements into the conversation.",
   "license": "MIT",
   "type": "module",
   "author": "InkJadeite",
@@ -25,6 +25,13 @@
     "web"
   ],
   "main": "index.mjs",
+  "scripts": {
+    "test": "node --test",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:actions": "node scripts/smoke-actions.mjs",
+    "smoke:live": "node scripts/live-smoke.mjs",
+    "smoke:diff": "node scripts/diff-smoke.mjs"
+  },
   "exports": {
     ".": "./index.mjs",
     "./client": "./client.js",
@@ -47,10 +54,11 @@
     "LICENSE"
   ],
   "peerDependencies": {
-    "@deepseek-ai/schemastery": ">=3.0.0"
+    "@deepseek-ai/schemastery": "^3.19.0 || ^3.20.0-alpha.3"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "dsh": "^0.3.0-rc.1"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

@@ -6,6 +6,7 @@ import { BrowserManager } from './src/browser.mjs';
 import { FileGate } from './src/files.mjs';
 import { LeaseStore } from './src/leases.mjs';
 import { createJudge } from './src/judge.mjs';
+import { LiveController } from './src/live.mjs';
 import { Pipeline } from './src/pipeline.mjs';
 import { registerRoutes } from './src/routes.mjs';
 import { CORE_TOOL_NAMES, standardTools } from './src/tools-standard.mjs';
@@ -27,22 +28,27 @@ export function apply(ctx, config) {
   const judge = createJudge({ getConfig, logger });
   const gate = new FileGate({ ctx, logger });
   const pipeline = new Pipeline({ getConfig, judge, browser, leases, gate, logger });
+  const live = new LiveController({ browser, getConfig, logger });
 
   const allTools = [...standardTools(), ...compositeTools()];
+  for (const def of allTools) {
+    const required = def.parameters?.required;
+    if (Array.isArray(required)) def.parameters.required = required.filter((name) => name !== 'pageId');
+  }
   const profile = getConfig().toolsProfile;
   let registered = 0;
   for (const def of allTools) {
     const isComposite = def.name.startsWith('web_');
     if (profile === 'core' && !isComposite && !CORE_TOOL_NAMES.has(def.name)) continue;
     try {
-      ctx.tools.register({
+      ctx.effect(() => ctx.tools.register({
         name: def.name,
         description: def.description,
         parameters: def.parameters,
         output: def.output,
         isConcurrencySafe: def.isConcurrencySafe,
         execute: (args, exec) => pipeline.run(def, args, exec),
-      });
+      }), `browser-bidi: tool ${def.name}`);
       registered += 1;
     } catch (error) {
       logger?.warn?.(`[browser-bidi] tool ${def.name} registration failed: ${error.message}`);
@@ -75,7 +81,7 @@ export function apply(ctx, config) {
     if (typeof injectOptional === 'function') {
       injectOptional(['webServer', 'connection'], (host) => {
         try {
-          registerRoutes({ ctx, host, browser, getConfig, logger });
+          registerRoutes({ ctx, host, browser, live, getConfig, logger });
         } catch (error) {
           logger?.warn?.(`[browser-bidi] settings routes unavailable: ${error.message}`);
         }

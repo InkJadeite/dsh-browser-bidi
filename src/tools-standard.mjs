@@ -8,7 +8,7 @@ const objectOutput = {
   render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
 };
 
-const pageId = { type: 'string', description: 'Page id from bidi_list_pages.' };
+const pageId = { type: 'string', description: 'Page id from bidi_list_pages. Omit to use the last page the model touched.' };
 
 /** Build one standard tool definition. */
 function tool(name, description, parameters, run, extra = {}) {
@@ -37,6 +37,14 @@ export function standardTools() {
       ...browser.status(), leases: leases.list(), pipeline: stats?.() ?? null,
     }), { leased: false, concurrent: true }),
 
+    tool('bidi_state', 'Compact page state: readiness, focus, open dialogs/modals, loading indicators, viewport-covering overlays and scroll position. Often replaces a screenshot.', {
+      type: 'object', properties: { pageId }, required: ['pageId'],
+    }, async ({ browser }, args) => browser.state({ pageId: args.pageId }), { concurrent: true }),
+
+    tool('bidi_doctor', 'Self-check the browser stack: debug port, BiDi session, live round-trip per page, pending dialogs and download state, with recovery hints.', {
+      type: 'object', properties: {},
+    }, async ({ browser }) => browser.doctor(), { leased: false, concurrent: true }),
+
     tool('bidi_close', 'End the BiDi session; optionally close the Firefox process it launched.', {
       type: 'object', properties: {
         browser: { type: 'boolean', description: 'Also kill the launched Firefox process.' },
@@ -47,7 +55,7 @@ export function standardTools() {
       type: 'object', properties: {},
     }, async ({ browser }) => browser.refreshPages(), { leased: false, concurrent: true }),
 
-    tool('bidi_open_page', 'Open a new tab (or window) at a URL and wait for it to load.', {
+    tool('bidi_open_page', 'Open a new tab (or window) at a URL and wait for it to load. This always creates a tab; to follow a link from the current page use bidi_click (reported navigation) or web_follow.', {
       type: 'object', properties: {
         url: { type: 'string', description: 'URL to open.' },
         newWindow: { type: 'boolean', description: 'Ask for a separate window; falls back to a tab when unsupported.' },
@@ -67,8 +75,7 @@ export function standardTools() {
       }, required: ['pageId'],
     }, async ({ browser }, args) => {
       if (args.direction === 'reload') {
-        await browser.evaluateOn(args.pageId, 'location.reload()');
-        return { pageId: args.pageId, reloaded: true };
+        return browser.reload(args.pageId, { wait: args.wait || 'complete' });
       }
       return browser.navigate(args.pageId, { url: args.url, direction: args.direction, wait: args.wait || 'complete' });
     }),
@@ -81,65 +88,122 @@ export function standardTools() {
       pageId: args.pageId, maxLines: args.maxLines || config.maxSnapshotLines, scope: args.scope,
     }), { concurrent: true, cacheable: true }),
 
-    tool('bidi_text', 'Read the page body text, capped.', {
-      type: 'object', properties: { pageId, maxChars: { type: 'number' } }, required: ['pageId'],
+    tool('bidi_text', 'Read the page body text, capped. includeHidden also returns collapsed/display:none content (cloned DOM read), which innerText skips.', {
+      type: 'object', properties: {
+        pageId, maxChars: { type: 'number' },
+        includeHidden: { type: 'boolean', description: 'Include text inside collapsed or hidden sections.' },
+      }, required: ['pageId'],
     }, async ({ browser, config }, args) => browser.text({
       pageId: args.pageId, maxChars: args.maxChars || config.maxTextChars,
+      includeHidden: Boolean(args.includeHidden),
     }), { concurrent: true, cacheable: true }),
 
-    tool('bidi_find', 'Find refs by role and/or text from a fresh snapshot.', {
+    tool('bidi_find', 'Find elements across the DOM by text, role and/or CSS selector; returns refs with bounding boxes. Covers clickable divs and controls that a snapshot may omit.', {
       type: 'object', properties: {
-        pageId, query: { type: 'string' }, role: { type: 'string' }, limit: { type: 'number' },
-      }, required: ['pageId', 'query'],
+        pageId,
+        query: { type: 'string', description: 'Text to match (alias of text).' },
+        text: { type: 'string', description: 'Visible text, aria-label or placeholder to match.' },
+        role: { type: 'string', description: 'ARIA role such as button, link, textbox.' },
+        selector: { type: 'string', description: 'CSS selector; combined docs include same-origin frames.' },
+        limit: { type: 'number' },
+      }, required: ['pageId'],
     }, async ({ browser }, args) => browser.find(args), { concurrent: true, cacheable: true }),
 
-    tool('bidi_click', 'Click a ref with real pointer events.', {
-      type: 'object', properties: { pageId, uid: { type: 'string' } }, required: ['pageId', 'uid'],
+    tool('bidi_click', 'Click by ref, CSS selector, visible text, or viewport coordinates with real pointer events (mouse or touch). Re-rendered (stale) refs are re-found automatically; a resulting navigation or new tab is reported as `navigation`.', {
+      type: 'object', properties: {
+        pageId,
+        uid: { type: 'string', description: 'Snapshot ref; relocated automatically after a re-render.' },
+        selector: { type: 'string' }, text: { type: 'string' }, role: { type: 'string' },
+        index: { type: 'number', description: 'Which match to use when selector/text has several (default 0).' },
+        expectName: { type: 'string', description: 'Fail instead of clicking if the resolved element name does not contain this text.' },
+        expectRole: { type: 'string', description: 'Fail instead of clicking if the resolved element role differs.' },
+        x: { type: 'number', description: 'Viewport x; use with y instead of a target.' },
+        y: { type: 'number', description: 'Viewport y; use with x instead of a target.' },
+        button: { type: 'string', enum: ['left', 'middle', 'right'] },
+        clickCount: { type: 'number', description: '1 single, 2 double click.' },
+        delayMs: { type: 'number', description: 'Hold duration between pointer down and up.' },
+        pointer: { type: 'string', enum: ['mouse', 'touch'], description: 'touch sends a real touch pointer sequence.' },
+        waitAfter: { type: 'string', enum: ['none', 'stable'], description: 'Wait for the DOM to settle after the click.' },
+        waitForNavigation: { type: 'boolean', description: 'After the click, wait briefly for a same-page navigation or a new tab (default true).' },
+        navigationTimeoutMs: { type: 'number', description: 'Maximum wait for navigation, default 900.' },
+      }, required: ['pageId'],
     }, async ({ browser }, args) => browser.click(args)),
 
-    tool('bidi_fill', 'Focus a ref and replace its value with typed input.', {
-      type: 'object', properties: { pageId, uid: { type: 'string' }, value: { type: 'string' } },
-      required: ['pageId', 'uid', 'value'],
+    tool('bidi_fill', 'Focus an element (ref, selector or visible text) and replace its value with typed input; supports contenteditable and long text.', {
+      type: 'object', properties: {
+        pageId,
+        uid: { type: 'string' }, selector: { type: 'string' },
+        text: { type: 'string', description: 'Target hint: visible text / label of the field.' },
+        role: { type: 'string' }, index: { type: 'number' },
+        expectName: { type: 'string' }, expectRole: { type: 'string' },
+        value: { type: 'string', description: 'The text to type.' },
+        waitAfter: { type: 'string', enum: ['none', 'stable'] },
+      }, required: ['pageId', 'value'],
     }, async ({ browser }, args) => browser.fill(args)),
 
-    tool('bidi_press', 'Press one key or a combo such as ctrl+a, optionally after focusing a ref.', {
-      type: 'object', properties: { pageId, key: { type: 'string' }, uid: { type: 'string' } },
+    tool('bidi_press', 'Press one key or a combo such as ctrl+a, optionally after focusing a ref, selector or text target.', {
+      type: 'object', properties: {
+        pageId, key: { type: 'string' },
+        uid: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' }, role: { type: 'string' },
+        expectName: { type: 'string' }, expectRole: { type: 'string' },
+      },
       required: ['pageId', 'key'],
     }, async ({ browser }, args) => browser.press(args)),
 
-    tool('bidi_hover', 'Move the pointer over a ref.', {
-      type: 'object', properties: { pageId, uid: { type: 'string' } }, required: ['pageId', 'uid'],
+    tool('bidi_hover', 'Move the pointer over a ref, CSS selector, visible text or viewport coordinates.', {
+      type: 'object', properties: {
+        pageId, uid: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' },
+        role: { type: 'string' }, index: { type: 'number' }, x: { type: 'number' }, y: { type: 'number' },
+        expectName: { type: 'string' }, expectRole: { type: 'string' },
+      }, required: ['pageId'],
     }, async ({ browser }, args) => browser.hover(args)),
 
-    tool('bidi_scroll', 'Scroll the page by dx/dy, or scroll a ref into view.', {
+    tool('bidi_scroll', 'Scroll the page or an inner container by dx/dy or pages, or scroll a target into view.', {
       type: 'object', properties: {
-        pageId, dx: { type: 'number' }, dy: { type: 'number' }, uid: { type: 'string' },
+        pageId, dx: { type: 'number' }, dy: { type: 'number' },
+        pages: { type: 'number', description: 'Fraction of the viewport/container height to scroll.' },
+        uid: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' }, role: { type: 'string' },
       }, required: ['pageId'],
     }, async ({ browser }, args) => browser.scroll(args)),
 
-    tool('bidi_eval_script', 'Evaluate JavaScript in the page realm.', {
+    tool('bidi_eval_script', 'Evaluate JavaScript in the page realm. Promises are awaited by default; thrown errors and their stack are returned instead of null.', {
       type: 'object', properties: {
         pageId, expression: { type: 'string' }, awaitPromise: { type: 'boolean' },
       }, required: ['pageId', 'expression'],
-    }, async ({ browser }, args) => browser.evaluate(args)),
+    }, async ({ browser }, args) => browser.evaluate({ ...args, awaitPromise: args.awaitPromise !== false })),
 
-    tool('bidi_wait', 'Wait until text or a selector appears or disappears.', {
+    tool('bidi_wait', 'Wait for text/selector presence or absence, a plain delay (ms), or DOM quiescence (stable).', {
       type: 'object', properties: {
         pageId, text: { type: 'string' }, selector: { type: 'string' },
         gone: { type: 'boolean' }, timeoutMs: { type: 'number' },
+        ms: { type: 'number', description: 'Plain delay in milliseconds.' },
+        stable: { type: 'boolean', description: 'Wait until the DOM has been quiet (MutationObserver).' },
+        quietMs: { type: 'number', description: 'Quiet window for stable, default 200.' },
       }, required: ['pageId'],
     }, async ({ browser, exec }, args) => browser.waitFor({ ...args, signal: exec?.signal }), { concurrent: true }),
 
-    tool('bidi_screenshot', 'Capture the viewport, the full page, or one element to a PNG file.', {
+    tool('bidi_screenshot', 'Capture the viewport, full page, clip or element. Returns a frameId/timestamp/dimensions; JPEG quality and PNG downscale (scale/maxWidth/maxHeight) cut image tokens.', {
       type: 'object', properties: {
-        pageId, fullPage: { type: 'boolean' }, uid: { type: 'string' }, saveTo: { type: 'string' },
+        pageId, fullPage: { type: 'boolean' },
+        uid: { type: 'string' }, selector: { type: 'string' }, text: { type: 'string' }, role: { type: 'string' },
+        expectName: { type: 'string' }, expectRole: { type: 'string' },
+        saveTo: { type: 'string' },
+        format: { type: 'string', enum: ['png', 'jpeg'] },
+        quality: { type: 'number', description: 'JPEG quality 0–1 (default 0.7 when jpeg).' },
+        scale: { type: 'number', description: '0–1 PNG downscale after capture (JPEG+scale returns PNG).' },
+        maxWidth: { type: 'number', description: 'Downscale so the image is at most this wide.' },
+        maxHeight: { type: 'number', description: 'Downscale so the image is at most this tall.' },
+        clipX: { type: 'number' }, clipY: { type: 'number' },
+        clipWidth: { type: 'number' }, clipHeight: { type: 'number' },
+        waitStable: { type: 'boolean', description: 'Wait for DOM quiescence before capture (default true).' },
+        force: { type: 'boolean', description: 'Wait for two animation frames before capture (fresh paint). The plugin never caches screenshots.' },
       }, required: ['pageId'],
     }, async ({ browser, gate, exec }, args) => {
       const saveTo = String(args.saveTo || '').trim();
       const destination = saveTo
         ? (path.isAbsolute(saveTo) ? saveTo : path.join(OUTPUT_DIR, saveTo))
         : path.join(OUTPUT_DIR, 'screenshot.png');
-      await gate.assertWritableDir(path.dirname(destination), exec);
+      await gate.assertWritableDir(saveTo ? path.dirname(destination) : OUTPUT_DIR, exec);
       return browser.screenshot(args);
     }),
 
@@ -279,7 +343,8 @@ export function standardTools() {
 
 export const CORE_TOOL_NAMES = new Set([
   'bidi_launch', 'bidi_status', 'bidi_close', 'bidi_list_pages', 'bidi_open_page', 'bidi_close_page',
-  'bidi_navigate', 'bidi_snapshot', 'bidi_text', 'bidi_click', 'bidi_fill',
-  'bidi_eval_script', 'bidi_wait', 'bidi_screenshot', 'bidi_upload', 'bidi_download',
+  'bidi_navigate', 'bidi_snapshot', 'bidi_text', 'bidi_find', 'bidi_state', 'bidi_doctor',
+  'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_hover', 'bidi_scroll',
+  'bidi_eval_script', 'bidi_wait', 'bidi_screenshot', 'bidi_upload', 'bidi_download', 'bidi_dialog',
   'bidi_watch', 'bidi_events', 'bidi_lease',
 ]);

@@ -11,25 +11,25 @@ const objectOutput = {
 
 const pageId = { type: 'string', description: 'Page id from bidi_list_pages.' };
 
-function findRef(browser, pageIdValue, query, role) {
-  return browser.find({ pageId: pageIdValue, query, role, limit: 5 }).then((result) => result.matches?.[0]?.uid ?? null);
-}
-
-/** Resolve an action target: explicit uid first, then a text/role lookup. */
-async function resolveTarget(browser, pageIdValue, action) {
-  if (action.uid) return action.uid;
-  if (action.text) {
-    const uid = await findRef(browser, pageIdValue, action.text, action.role);
-    if (uid) return uid;
-  }
-  return null;
+/** Target hint shared by every action op. */
+function targetOf(pageIdValue, action) {
+  return {
+    pageId: pageIdValue,
+    uid: action.uid,
+    selector: action.selector,
+    text: action.text,
+    role: action.role,
+    index: action.index ?? 0,
+    expectName: action.expectName || '',
+    expectRole: action.expectRole || '',
+  };
 }
 
 export function compositeTools() {
   return [
     {
       name: 'web_open',
-      description: 'Open or reuse a page, navigate, wait for load, and optionally return a snapshot or text in one call.',
+      description: 'Open or reuse a page by URL, wait for load, and optionally return a snapshot or text. Omit pageId only when a new tab is intended; to follow a link from the current page use web_follow or bidi_navigate.',
       parameters: {
         type: 'object',
         properties: {
@@ -55,18 +55,87 @@ export function compositeTools() {
       },
     },
     {
+      name: 'web_follow',
+      description: 'Follow a link by visible text or CSS selector with a real click; wait for a same-page navigation or a new tab and return the destination page instead of the clicked old one.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pageId, text: { type: 'string', description: 'Visible link text.' },
+          selector: { type: 'string', description: 'CSS selector for the link.' },
+          index: { type: 'number', description: 'Which match to follow, default 0.' },
+          timeoutMs: { type: 'number', description: 'Maximum wait for navigation, default 2000.' },
+        },
+        required: ['pageId'],
+      },
+      output: objectOutput,
+      isConcurrencySafe: () => false,
+      leased: true,
+      run: async ({ browser }, args) => {
+        const text = String(args.text || '').trim();
+        const selector = String(args.selector || '').trim();
+        if (!text && !selector) throw new Error('web_follow needs text or selector');
+        const index = Math.max(0, Number(args.index) || 0);
+        const found = await browser.find({
+          pageId: args.pageId, text, selector, role: text ? 'link' : undefined,
+          limit: Math.max(5, index + 3),
+        });
+        const target = found.matches[index];
+        if (!target) {
+          throw new Error(`no link matched ${text ? `"${text}"` : `"${selector}"`}; `
+            + `${found.matches.length} candidate(s). Use bidi_find to inspect them.`);
+        }
+        const clicked = await browser.click({
+          pageId: args.pageId, uid: target.uid, waitForNavigation: true,
+          navigationTimeoutMs: Number(args.timeoutMs) || 2000,
+        });
+        const navigation = clicked.navigation;
+        if (navigation?.dialog) {
+          return {
+            pageId: args.pageId, followed: false, blockedBy: 'dialog',
+            dialog: navigation.dialog, matched: target,
+          };
+        }
+        if (!navigation?.navigated) {
+          return {
+            pageId: args.pageId, followed: false, clicked, matched: target,
+            hint: 'the link did not navigate; it may be JS-driven. Inspect the page or use bidi_state.',
+          };
+        }
+        const destination = navigation.newPageId || args.pageId;
+        try {
+          await browser.waitStable({ pageId: destination, quietMs: 150, timeoutMs: 1500 });
+        } catch { /* the new page may still be loading */ }
+        try { await browser.refreshPages(); } catch { /* keep the navigation URL */ }
+        const page = browser.listPages().pages.find((item) => item.id === destination);
+        return {
+          pageId: destination, previousPageId: args.pageId,
+          followed: true, newPage: Boolean(navigation.newPageId),
+          url: page?.url || navigation.url || '', title: page?.title || navigation.title || '',
+          matched: target, navigation,
+        };
+      },
+    },
+    {
       name: 'web_act',
-      description: 'Run a batch of fill/click/press/scroll/wait/upload steps on one page; targets by uid or by visible text.',
+      description: 'Run a batch of fill/click/hover/press/scroll/select/check/wait/sleep/assert/upload/screenshot/eval steps against one document. Targets by ref, selector or visible text; stale refs are re-found. Navigation is a normal boundary, not a failure: put an intended navigation in the last step, and the batch stops with `stopped` (navigation|newPage|dialog) plus `next`; start the next batch on `next.pageId`. Use web_follow for a single link follow; pass waitForNavigation:false only for clicks that cannot navigate.',
       parameters: {
         type: 'object',
         properties: {
           pageId,
           actions: {
             type: 'array',
-            description: 'Ordered steps: {op:"fill"|"click"|"press"|"scroll"|"wait"|"upload", uid?, text?, role?, selector?, files?, value?, key?, dx?, dy?, timeoutMs?}',
+            description: 'Ordered steps. Common target fields: uid?, selector?, text?, role?, index?, expectName?, expectRole?. '
+              + 'Ops: fill(value), click(button?,clickCount?,pointer?,waitForNavigation?), hover, press(key), scroll(dx?,dy?,pages?), '
+              + 'select(value?|label?|optionIndex?), check(checked?), wait(text?|selector?|gone?|timeoutMs?|ms?|stable?), '
+              + 'sleep(ms), waitStable(quietMs?), assert(text?|selector?|gone?|urlContains?), upload(files), '
+              + 'screenshot(saveTo?,fullPage?,format?,quality?,scale?,maxWidth?,clipX?/clipY?/clipWidth?/clipHeight?), eval(expression?). '
+              + 'fill/click wait for DOM stability by default; pass waitAfter:"none" to disable.',
           },
+          stopOnError: { type: 'boolean', description: 'Stop at the first failed step (default true).' },
           snapshot: { type: 'boolean' },
           text: { type: 'boolean' },
+          includeHidden: { type: 'boolean', description: 'For text: include collapsed content.' },
+          capture: { type: 'boolean', description: 'Take a final screenshot.' },
         },
         required: ['pageId', 'actions'],
       },
@@ -75,69 +144,186 @@ export function compositeTools() {
       leased: true,
       run: async ({ browser, gate, exec, config }, args) => {
         const steps = [];
-        for (const [index, action] of (args.actions || []).entries()) {
+        const downloads = [];
+        const actions = Array.isArray(args.actions) ? args.actions : [];
+        const stopOnError = args.stopOnError !== false;
+        for (const [index, action] of actions.entries()) {
           const label = `${index + 1}:${action.op}`;
+          const started = Date.now();
+          const target = targetOf(args.pageId, action);
           try {
-            const uid = await resolveTarget(browser, args.pageId, action);
             let stepResult;
             if (action.op === 'fill') {
-              if (!uid) throw new Error(`no target for ${JSON.stringify(action.text || action.uid)}`);
-              stepResult = await browser.fill({ pageId: args.pageId, uid, value: action.value ?? '' });
-            } else if (action.op === 'click') {
-              if (!uid) throw new Error(`no target for ${JSON.stringify(action.text || action.uid)}`);
-              stepResult = await browser.click({ pageId: args.pageId, uid });
-            } else if (action.op === 'press') {
-              stepResult = await browser.press({ pageId: args.pageId, key: action.key, uid });
-            } else if (action.op === 'scroll') {
-              stepResult = await browser.scroll({ pageId: args.pageId, dx: action.dx, dy: action.dy, uid });
-            } else if (action.op === 'wait') {
-              stepResult = await browser.waitFor({
-                pageId: args.pageId, text: action.text, selector: action.selector,
-                timeoutMs: action.timeoutMs || 5000,
+              stepResult = await browser.fill({
+                ...target, value: action.value ?? '',
+                waitAfter: action.waitAfter ?? 'stable',
               });
+            } else if (action.op === 'click') {
+              stepResult = await browser.click({
+                ...target, button: action.button, clickCount: action.clickCount,
+                pointer: action.pointer, waitAfter: action.waitAfter ?? 'stable',
+                waitForNavigation: action.waitForNavigation,
+                navigationTimeoutMs: action.navigationTimeoutMs,
+              });
+            } else if (action.op === 'hover') {
+              stepResult = await browser.hover(target);
+            } else if (action.op === 'press') {
+              stepResult = await browser.press({ ...target, key: action.key });
+            } else if (action.op === 'scroll') {
+              stepResult = await browser.scroll({
+                ...target, dx: action.dx, dy: action.dy, pages: action.pages,
+              });
+            } else if (action.op === 'select') {
+              stepResult = await browser.select({
+                ...target, value: action.value, label: action.label, optionIndex: action.optionIndex,
+              });
+            } else if (action.op === 'check') {
+              stepResult = await browser.check({ ...target, checked: action.checked !== false });
+            } else if (action.op === 'wait') {
+              stepResult = action.stable
+                ? await browser.waitStable({
+                  pageId: args.pageId, quietMs: action.quietMs, timeoutMs: action.timeoutMs,
+                })
+                : await browser.waitFor({
+                  pageId: args.pageId, text: action.text, selector: action.selector,
+                  gone: action.gone, ms: action.ms,
+                  timeoutMs: action.timeoutMs || 5000, signal: exec?.signal,
+                });
+            } else if (action.op === 'sleep') {
+              stepResult = await browser.waitFor({
+                pageId: args.pageId, ms: action.ms ?? 500,
+              });
+            } else if (action.op === 'waitStable') {
+              stepResult = await browser.waitStable({
+                pageId: args.pageId, quietMs: action.quietMs, timeoutMs: action.timeoutMs,
+              });
+            } else if (action.op === 'assert') {
+              const asserted = await browser.checkCondition({
+                pageId: args.pageId, text: action.text, selector: action.selector,
+                gone: action.gone, urlContains: action.urlContains,
+              });
+              if (!asserted.ok) {
+                throw new Error(`assertion failed (${action.text || action.selector || action.urlContains || 'condition'})`);
+              }
+              stepResult = asserted;
             } else if (action.op === 'upload') {
-              await gate.assertUploadFiles(action.files, exec);
+              const sources = await gate.assertUploadFiles(action.files, exec);
               stepResult = await browser.upload({
-                pageId: args.pageId, uid, selector: action.selector, text: action.text,
-                files: action.files,
+                pageId: args.pageId, uid: target.uid, selector: target.selector,
+                text: target.text, files: sources.map((source) => source.path),
+              });
+              stepResult.sources = sources.map((source) => ({
+                name: path.basename(source.path), size: source.size,
+              }));
+            } else if (action.op === 'screenshot') {
+              const saveTo = String(action.saveTo || '').trim();
+              if (saveTo) {
+                const destination = path.isAbsolute(saveTo) ? saveTo : path.join(OUTPUT_DIR, saveTo);
+                await gate.assertWritableDir(path.dirname(destination), exec);
+              } else {
+                await gate.assertWritableDir(OUTPUT_DIR, exec);
+              }
+              stepResult = await browser.screenshot({
+                ...target, fullPage: action.fullPage, saveTo: action.saveTo,
+                format: action.format, quality: action.quality, scale: action.scale,
+                maxWidth: action.maxWidth, maxHeight: action.maxHeight,
+                clip: action.clip, clipX: action.clipX, clipY: action.clipY,
+                clipWidth: action.clipWidth, clipHeight: action.clipHeight,
+                waitStable: action.waitStable,
+              });
+            } else if (action.op === 'eval') {
+              stepResult = await browser.evaluate({
+                pageId: args.pageId, expression: action.expression,
+                awaitPromise: action.awaitPromise !== false,
               });
             } else {
               throw new Error(`unknown op "${action.op}"`);
             }
-            steps.push({ step: label, ok: true, result: stepResult });
-          } catch (error) {
-            const stale = /stale ref/i.test(String(error.message));
-            if (stale && action.text) {
-              // One retry: re-snapshot, resolve by text again, redo the step.
-              await browser.snapshot({ pageId: args.pageId, maxLines: config.maxSnapshotLines });
-              const uid = await resolveTarget(browser, args.pageId, action);
-              if (uid) {
-                if (action.op === 'fill') {
-                  steps.push({ step: label, ok: true, retried: true, result: await browser.fill({ pageId: args.pageId, uid, value: action.value ?? '' }) });
-                  continue;
-                }
-                if (action.op === 'click') {
-                  steps.push({ step: label, ok: true, retried: true, result: await browser.click({ pageId: args.pageId, uid }) });
-                  continue;
-                }
+            // Navigation, dialogs and new tabs block the rest of the batch:
+            // continuing against the old document would act on stale targets.
+            const stepEvents = browser.activity({ since: started, limit: 30 }).events;
+            for (const event of stepEvents) {
+              if (event.kind === 'downloadStarted' || event.kind === 'downloadFinished') {
+                downloads.push({
+                  status: event.kind === 'downloadFinished' ? (event.status || 'finished') : 'started',
+                  pageId: event.pageId, text: String(event.text || '').slice(0, 160),
+                  url: event.url, at: event.at,
+                });
               }
             }
-            throw new Error(`web_act ${label} failed: ${error.message}`);
+            const dialog = stepEvents.find((event) => event.kind === 'dialog'
+              && (!event.pageId || event.pageId === args.pageId));
+            const newPage = stepEvents.find((event) => event.kind === 'pageCreated');
+            const navigation = stepResult?.navigation;
+            const navigated = Boolean(navigation?.navigated)
+              || stepEvents.some((event) => event.kind === 'navigation' && event.pageId === args.pageId);
+            steps.push({ step: label, ok: true, ms: Date.now() - started, result: stepResult });
+            if (dialog || newPage || navigated) {
+              const stopped = dialog
+                ? {
+                  reason: 'dialog', at: label, pageId: dialog.pageId,
+                  type: dialog.type, text: String(dialog.text || '').slice(0, 200),
+                }
+                : newPage
+                  ? {
+                    reason: 'newPage', at: label,
+                    pageId: navigation?.newPageId || newPage.pageId,
+                    url: navigation?.url || newPage.url,
+                    title: navigation?.title,
+                  }
+                  : {
+                    reason: 'navigation', at: label, pageId: args.pageId,
+                    url: navigation?.url
+                      || browser.listPages().pages.find((page) => page.id === args.pageId)?.url,
+                    title: navigation?.title
+                      || browser.listPages().pages.find((page) => page.id === args.pageId)?.title,
+                  };
+              const next = stopped.reason === 'dialog'
+                ? {
+                  action: 'bidi_dialog', pageId: args.pageId,
+                  hint: 'Handle the dialog, then continue with web_act on this page.',
+                }
+                : {
+                  action: 'web_act', pageId: stopped.pageId || args.pageId,
+                  hint: 'Inspect the destination page, then run the next batch on this pageId.',
+                };
+              return {
+                pageId: args.pageId, ok: true, stopped, next, steps,
+                ...(downloads.length ? { downloads: downloads.slice(-10) } : {}),
+              };
+            }
+          } catch (error) {
+            steps.push({ step: label, ok: false, ms: Date.now() - started, error: String(error.message || error) });
+            if (stopOnError) {
+              return { pageId: args.pageId, ok: false, failedAt: label, steps };
+            }
           }
         }
-        const result = { pageId: args.pageId, ok: true, steps };
+        const result = {
+          pageId: args.pageId, ok: steps.every((step) => step.ok), steps,
+          ...(downloads.length ? { downloads: downloads.slice(-10) } : {}),
+        };
         if (args.snapshot) result.snapshot = await browser.snapshot({ pageId: args.pageId, maxLines: config.maxSnapshotLines });
-        if (args.text) result.text = await browser.text({ pageId: args.pageId, maxChars: config.maxTextChars });
+        if (args.text) {
+          result.text = await browser.text({
+            pageId: args.pageId, maxChars: config.maxTextChars, includeHidden: Boolean(args.includeHidden),
+          });
+        }
+        if (args.capture) {
+          await gate.assertWritableDir(OUTPUT_DIR, exec);
+          result.screenshot = await browser.screenshot({ pageId: args.pageId });
+        }
         return result;
       },
     },
     {
       name: 'web_read',
-      description: 'Read title, URL, body text and optionally the first links of a page.',
+      description: 'Read title, URL, body text and optionally the first links of a page. includeHidden also reads collapsed content.',
       parameters: {
         type: 'object',
         properties: {
           pageId, maxChars: { type: 'number' }, links: { type: 'boolean' },
+          includeHidden: { type: 'boolean' },
         },
         required: ['pageId'],
       },
@@ -146,8 +332,14 @@ export function compositeTools() {
       cacheable: true,
       run: async ({ browser, config }, args) => {
         const page = browser.listPages().pages.find((item) => item.id === args.pageId);
-        const text = await browser.text({ pageId: args.pageId, maxChars: args.maxChars || config.maxTextChars });
-        const result = { pageId: args.pageId, url: page?.url ?? '', title: page?.title ?? '', text: text.text };
+        const text = await browser.text({
+          pageId: args.pageId, maxChars: args.maxChars || config.maxTextChars,
+          includeHidden: Boolean(args.includeHidden),
+        });
+        const result = {
+          pageId: args.pageId, url: page?.url ?? '', title: page?.title ?? '', text: text.text,
+          source: text.source,
+        };
         if (args.links) {
           try {
             const raw = await browser.evaluateOn(args.pageId,
@@ -162,11 +354,14 @@ export function compositeTools() {
     },
     {
       name: 'web_find',
-      description: 'Find interactive elements by text and/or role; returns refs usable by web_act.',
+      description: 'Find elements by text, role and/or CSS selector; returns refs with bounding boxes usable by web_act.',
       parameters: {
         type: 'object',
-        properties: { pageId, query: { type: 'string' }, role: { type: 'string' }, limit: { type: 'number' } },
-        required: ['pageId', 'query'],
+        properties: {
+          pageId, query: { type: 'string' }, text: { type: 'string' },
+          role: { type: 'string' }, selector: { type: 'string' }, limit: { type: 'number' },
+        },
+        required: ['pageId'],
       },
       output: objectOutput,
       isConcurrencySafe: () => true,
@@ -175,11 +370,18 @@ export function compositeTools() {
     },
     {
       name: 'web_capture',
-      description: 'Capture the viewport, full page or one element and save it as a PNG.',
+      description: 'Capture the viewport, full page, clip or one element; PNG or compressed JPEG, optional downscale.',
       parameters: {
         type: 'object',
         properties: {
           pageId, fullPage: { type: 'boolean' }, uid: { type: 'string' }, saveTo: { type: 'string' },
+          selector: { type: 'string' }, text: { type: 'string' }, role: { type: 'string' },
+          format: { type: 'string', enum: ['png', 'jpeg'] },
+          quality: { type: 'number' }, scale: { type: 'number' },
+          maxWidth: { type: 'number' }, maxHeight: { type: 'number' },
+          clipX: { type: 'number' }, clipY: { type: 'number' },
+          clipWidth: { type: 'number' }, clipHeight: { type: 'number' },
+          waitStable: { type: 'boolean' }, force: { type: 'boolean' },
         },
         required: ['pageId'],
       },
@@ -190,7 +392,7 @@ export function compositeTools() {
         const destination = saveTo
           ? (path.isAbsolute(saveTo) ? saveTo : path.join(OUTPUT_DIR, saveTo))
           : path.join(OUTPUT_DIR, 'screenshot.png');
-        await gate.assertWritableDir(path.dirname(destination), exec);
+        await gate.assertWritableDir(saveTo ? path.dirname(destination) : OUTPUT_DIR, exec);
         return browser.screenshot(args);
       },
     },

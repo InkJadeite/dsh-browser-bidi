@@ -6,9 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { BiDiClient, clearMarionetteSession } from './bidi-client.mjs';
+import { downscalePng, pngInfo } from './png.mjs';
 import {
   contentSignatureExpression, fileInputExpression, fileInputStateExpression,
-  focusExpression, resolveExpression, setValueExpression, snapshotExpression,
+  findExpression, focusExpression, locateExpression, scrollExpression, selectExpression,
+  setValueExpression, signatureExpression, snapshotExpression, stabilityExpression, stateExpression,
   textExpression, titleExpression, waitExpression,
 } from './snapshot.mjs';
 
@@ -115,6 +117,13 @@ export class BrowserManager {
   #launching = null;
   /** Mode of the instance this manager launched; null when attached to an external one. */
   #headless = null;
+  /** uid → descriptor (role/name/CSS path/rect) per page, for stale-ref recovery. */
+  #refMeta = new Map();
+  /** pageId → document token that the cached refs belong to. */
+  #refDoc = new Map();
+  #shotSeq = 0;
+  /** The page the model touched last; the sidebar panel follows it by default. */
+  lastPageId = null;
 
   constructor({ getConfig, logger }) {
     this.getConfig = getConfig;
@@ -336,6 +345,8 @@ export class BrowserManager {
       this.#headless = null;
     }
     this.#pages.clear();
+    this.#refMeta.clear();
+    this.#refDoc.clear();
     return { ok: true, browserClosed: browser };
   }
 
@@ -376,9 +387,12 @@ export class BrowserManager {
         text: params.message ?? '', at: params.timestamp ?? Date.now(),
       });
     } else if (method === 'browsingContext.contextCreated') {
-      this.#pushActivity({
-        kind: 'pageCreated', pageId: params.context, url: params.url ?? '', at: params.timestamp ?? Date.now(),
-      });
+      // Child frames also emit contextCreated; only top-level pages are tabs.
+      if (!params.parent) {
+        this.#pushActivity({
+          kind: 'pageCreated', pageId: params.context, url: params.url ?? '', at: params.timestamp ?? Date.now(),
+        });
+      }
     } else if (method === 'browsingContext.navigationStarted') {
       // Do not update the registry URL here: a download link also starts a
       // navigation, and treating that as a page change would misreport it.
@@ -435,10 +449,14 @@ export class BrowserManager {
     } else if (method === 'browsingContext.contextDestroyed') {
       this.#pages.delete(params.context);
       this.#watches.delete(params.context);
-      this.#pushActivity({
-        kind: 'pageDestroyed', pageId: params.context,
-        at: params.timestamp ?? Date.now(),
-      });
+      this.#refMeta.delete(params.context);
+      this.#refDoc.delete(params.context);
+      if (!params.parent) {
+        this.#pushActivity({
+          kind: 'pageDestroyed', pageId: params.context,
+          at: params.timestamp ?? Date.now(),
+        });
+      }
     }
   }
 
@@ -456,7 +474,12 @@ export class BrowserManager {
       if (context.url) page.url = context.url;
       this.#pages.set(context.context, page);
     }
-    for (const id of [...this.#pages.keys()]) if (!seen.has(id)) this.#pages.delete(id);
+    for (const id of [...this.#pages.keys()]) {
+      if (seen.has(id)) continue;
+      this.#pages.delete(id);
+      this.#refMeta.delete(id);
+      this.#refDoc.delete(id);
+    }
     await Promise.all([...this.#pages.values()].map(async (page) => {
       try {
         page.title = String(await this.evaluateOn(page.id, titleExpression()) ?? '');
@@ -475,6 +498,13 @@ export class BrowserManager {
   }
 
   page(pageId) {
+    const page = this.peek(pageId);
+    this.lastPageId = pageId;
+    return page;
+  }
+
+  /** Validate a page without marking it as the model's last-touched page. */
+  peek(pageId) {
     const page = this.#pages.get(pageId);
     if (!page) {
       throw new Error(`unknown page "${pageId}". Call bidi_list_pages and use its id.`);
@@ -482,16 +512,49 @@ export class BrowserManager {
     return page;
   }
 
-  async evaluateOn(pageId, expression, { awaitPromise = false } = {}) {
+  async evaluateOn(pageId, expression, { awaitPromise = false, track = true } = {}) {
     await this.ensure();
-    this.page(pageId);
-    const result = await this.#client.send('script.evaluate', {
+    if (track) this.page(pageId);
+    else this.peek(pageId);
+    const payload = await this.#client.send('script.evaluate', {
       expression,
       target: { context: pageId },
       awaitPromise,
       resultOwnership: 'none',
     });
-    return result?.result?.value;
+    return this.#remoteValue(payload, expression);
+  }
+
+  /**
+   * Unwrap a `script.evaluate` result. WebDriver BiDi reports a thrown script
+   * (sync or inside an awaited promise) as `{type: "exception"}`; the old code
+   * read `.result.value` and silently turned that into null, which hid real
+   * errors from the model. Legacy Firefox responses without `type` still work.
+   */
+  #remoteValue(payload, expression) {
+    if (payload?.type === 'exception') {
+      const details = payload.exceptionDetails || {};
+      const raw = details.exception || {};
+      const text = details.text
+        || raw.value?.message
+        || raw.description
+        || 'script threw an exception';
+      const frames = details.stackTrace?.callFrames || [];
+      const stack = frames
+        .map((frame) => `  at ${frame.functionName || '<anonymous>'} `
+          + `(${frame.url || '<page>'}:${Number(frame.lineNumber) + 1}:${Number(frame.columnNumber) + 1})`)
+        .join('\n');
+      const snippet = String(expression || '').replace(/\s+/g, ' ').slice(0, 160);
+      throw new Error(`script exception: ${text}`
+        + (stack ? `\n${stack}` : '')
+        + `\n  expression: ${snippet}${String(expression || '').length > 160 ? '…' : ''}`);
+    }
+    const result = payload?.result;
+    // `awaitPromise: false` on a promise expression yields {type: "promise"}:
+    // there is no value to return, and its later rejection cannot be observed.
+    // The eval tool awaits by default, so this only affects explicit opt-out.
+    if (result?.type === 'promise') return undefined;
+    return result?.value;
   }
 
   async newPage({ url, newWindow = false, wait = 'complete' }) {
@@ -521,6 +584,10 @@ export class BrowserManager {
       if (!url) throw new Error('navigate needs url or direction');
       await this.#client.send('browsingContext.navigate', { context: pageId, url, wait });
     }
+    // Navigating (or traversing history) replaces the document; refs and their
+    // descriptors refer to the previous one.
+    this.#refMeta.delete(pageId);
+    this.#refDoc.delete(pageId);
     await sleep(80);
     const page = this.#pages.get(pageId);
     if (page) {
@@ -530,11 +597,34 @@ export class BrowserManager {
     return { pageId, url: page?.url ?? url ?? '', title: page?.title ?? '' };
   }
 
+  async reload(pageId, { wait = 'complete', ignoreCache = false } = {}) {
+    await this.ensure();
+    this.page(pageId);
+    try {
+      await this.#client.send('browsingContext.reload', { context: pageId, wait, ignoreCache });
+    } catch {
+      // Older BiDi builds lack browsingContext.reload; location.reload works
+      // everywhere but cannot wait for the load here.
+      await this.evaluateOn(pageId, 'location.reload()');
+    }
+    this.#refMeta.delete(pageId);
+    this.#refDoc.delete(pageId);
+    await sleep(80);
+    const page = this.#pages.get(pageId);
+    if (page) {
+      try { page.title = String(await this.evaluateOn(pageId, titleExpression()) ?? ''); } catch { /* ignore */ }
+      try { page.url = String(await this.evaluateOn(pageId, 'location.href') ?? page.url); } catch { /* ignore */ }
+    }
+    return { pageId, url: page?.url ?? '', title: page?.title ?? '', reloaded: true };
+  }
+
   async closePage(pageId) {
     await this.ensure();
     this.page(pageId);
     await this.#client.send('browsingContext.close', { context: pageId });
     this.#pages.delete(pageId);
+    this.#refMeta.delete(pageId);
+    this.#refDoc.delete(pageId);
     return { closed: pageId };
   }
 
@@ -543,16 +633,21 @@ export class BrowserManager {
     let parsed = { lines: [], count: 0, truncated: false };
     try { parsed = JSON.parse(String(raw)); } catch { /* empty tree */ }
     this.#rememberPage(pageId, parsed);
-    return { pageId, ...parsed };
+    const { refs, doc, ...rest } = parsed;
+    this.#rememberRefs(pageId, doc, refs);
+    return { pageId, ...rest };
   }
 
-  async text({ pageId, maxChars = 20000 }) {
-    const raw = String(await this.evaluateOn(pageId, textExpression(maxChars)) ?? '');
+  async text({ pageId, maxChars = 20000, includeHidden = false }) {
+    const raw = String(await this.evaluateOn(pageId, textExpression(maxChars, { includeHidden })) ?? '');
     let parsed = { url: '', title: '', text: raw };
     try { parsed = JSON.parse(raw); } catch { /* pre-JSON payload */ }
     this.#rememberPage(pageId, parsed);
     const value = String(parsed.text ?? '');
-    return { pageId, text: value, chars: value.length, url: parsed.url ?? '', title: parsed.title ?? '' };
+    return {
+      pageId, text: value, chars: value.length, url: parsed.url ?? '', title: parsed.title ?? '',
+      source: parsed.source ?? 'innerText', includeHidden: Boolean(includeHidden),
+    };
   }
 
   /** Keep the page registry's URL/title current from a page read. */
@@ -563,54 +658,340 @@ export class BrowserManager {
     if (typeof parsed.title === 'string') page.title = parsed.title;
   }
 
-  async find({ pageId, query, role, limit = 10 }) {
-    const snap = await this.snapshot({ pageId, maxLines: 2000 });
-    const needle = String(query || '').toLowerCase();
-    const matches = [];
-    for (const line of snap.lines) {
-      if (matches.length >= limit) break;
-      const ref = /^\[(e\d+)\]/.exec(line.trim());
-      if (!ref) continue;
-      if (role && !line.includes(`] ${role} `)) continue;
-      if (needle && !line.toLowerCase().includes(needle)) continue;
-      matches.push({ uid: ref[1], line: line.trim() });
+  /** Cache ref descriptors so a uid can be re-found after a later snapshot. */
+  #rememberRefs(pageId, doc, entries) {
+    if (doc) this.#refDoc.set(pageId, String(doc));
+    if (!entries) return;
+    let map = this.#refMeta.get(pageId);
+    if (!map) {
+      map = new Map();
+      this.#refMeta.set(pageId, map);
     }
+    for (const [uid, meta] of Object.entries(entries)) {
+      if (!meta) continue;
+      map.set(uid, {
+        role: meta.role || '',
+        name: meta.name || '',
+        tag: meta.tag || '',
+        selector: meta.selector || '',
+        rect: meta.rect || null,
+        doc: String(doc || meta.doc || ''),
+      });
+    }
+    // Old uids stay valid for re-finding; cap the cache so long sessions do
+    // not grow it without bound.
+    if (map.size > 4000) {
+      const drop = map.size - 4000;
+      let index = 0;
+      for (const key of map.keys()) {
+        if (index >= drop) break;
+        map.delete(key);
+        index += 1;
+      }
+    }
+  }
+
+  #docFor(pageId, uid) {
+    const meta = uid ? this.#refMeta.get(pageId)?.get(uid) : null;
+    return String(meta?.doc || this.#refDoc.get(pageId) || '');
+  }
+
+  async find({ pageId, query, text, role, selector, limit = 10 }) {
+    const needle = String(text || query || '');
+    if (!needle && !selector && !role) {
+      throw new Error('find needs text (or query), a CSS selector, or a role');
+    }
+    const raw = await this.evaluateOn(pageId, findExpression({ text: needle, role, selector, limit }));
+    let parsed;
+    try { parsed = JSON.parse(String(raw)); } catch { parsed = { matches: [] }; }
+    if (parsed.error) throw new Error(`find failed: ${parsed.error}`);
+    const matches = Array.isArray(parsed.matches) ? parsed.matches : [];
+    const entries = {};
+    for (const match of matches) {
+      entries[match.uid] = {
+        role: match.role, name: match.name, tag: match.tag, selector: match.selector, rect: match.rect,
+      };
+    }
+    this.#rememberRefs(pageId, parsed.doc, entries);
     return { pageId, matches, count: matches.length };
   }
 
-  async resolve(pageId, uid) {
-    const raw = await this.evaluateOn(pageId, resolveExpression(uid));
-    if (!raw) throw new Error(`stale ref "${uid}". Call bidi_snapshot again before acting.`);
-    const rect = JSON.parse(String(raw));
-    if (rect.width <= 0 && rect.height <= 0) {
-      throw new Error(`ref "${uid}" is not visible (zero size)`);
+  /**
+   * Resolve an action target from a uid, a CSS selector or visible text.
+   * A detached ref is relocated in the page; a uid whose page-side ref is gone
+   * (a later snapshot replaced the store) is re-found from the host-side
+   * descriptor cache. `document-changed` is never re-found: that is a different
+   * document, not a re-render.
+   */
+  async locate({
+    pageId, uid, selector, text, role, index = 0, needVisible = true,
+    expectName = '', expectRole = '',
+  }) {
+    const doc = this.#docFor(pageId, uid);
+    const raw = await this.evaluateOn(pageId, locateExpression({
+      uid, selector, text, role, index, needVisible, doc, expectName, expectRole,
+    }));
+    let result;
+    try { result = JSON.parse(String(raw)); } catch { result = null; }
+    if (result?.ok) {
+      const previous = uid ? this.#refMeta.get(pageId)?.get(uid) : null;
+      this.#rememberRefs(pageId, result.doc, {
+        [result.uid]: {
+          role: result.role, name: result.name, tag: result.tag,
+          selector: previous?.selector || '', rect: result.rect,
+        },
+      });
+      return {
+        ...result,
+        relocated: result.via === 'relocated',
+        requestedUid: uid || null,
+      };
     }
-    return rect;
+
+    if (uid && result?.reason !== 'document-changed' && result?.reason !== 'expect-mismatch') {
+      const meta = this.#refMeta.get(pageId)?.get(uid);
+      if (meta) {
+        const retries = [];
+        if (meta.name) retries.push({ text: meta.name, role: meta.role || '' });
+        if (meta.selector) retries.push({ selector: meta.selector });
+        for (const retry of retries) {
+          const retryRaw = await this.evaluateOn(pageId, locateExpression({
+            ...retry, index, needVisible, doc: this.#refDoc.get(pageId) || '',
+            expectName, expectRole,
+          }));
+          let retried;
+          try { retried = JSON.parse(String(retryRaw)); } catch { retried = null; }
+          if (retried?.ok) {
+            this.#rememberRefs(pageId, retried.doc, {
+              [retried.uid]: {
+                role: retried.role, name: retried.name, tag: retried.tag,
+                selector: meta.selector || '', rect: retried.rect,
+              },
+            });
+            return { ...retried, requestedUid: uid, relocated: true };
+          }
+        }
+      }
+    }
+    throw this.#locateError({ uid, selector, text, role }, result);
   }
 
-  async click({ pageId, uid }) {
-    const rect = await this.resolve(pageId, uid);
+  #locateError(request, result) {
+    const reason = result?.reason || 'not-found';
+    const meta = result?.meta || null;
+    const label = request.uid ? `ref "${request.uid}"`
+      : request.selector ? `selector "${request.selector}"`
+        : `text "${request.text || ''}"`;
+    let message;
+    if (reason === 'document-changed') {
+      message = `${label} belongs to a previous page document (navigation or reload); `
+        + 'the page changed, so run bidi_snapshot and use the new refs.';
+    } else if (reason === 'ref-detached') {
+      message = `stale ref "${request.uid}": the element was replaced by a re-render `
+        + 'and no equivalent element was found. Pass selector/text, or run bidi_snapshot again.';
+    } else if (reason === 'ref-unknown') {
+      message = `stale ref "${request.uid}": it is not in the current snapshot store. `
+        + 'Run bidi_snapshot again, or pass selector/text.';
+    } else if (reason === 'not-visible') {
+      const diag = result.diagnostics || {};
+      const covered = diag.covered
+        ? `; covered by <${String(diag.covered.tag || '').toLowerCase()}> "${diag.covered.name || ''}"`
+        : '';
+      message = `${label} is not visible (display: ${diag.display}; visibility: ${diag.visibility}; `
+        + `opacity: ${diag.opacity}${covered}). Scroll it into view or expand its container, then retry.`;
+    } else if (reason === 'bad-selector') {
+      message = `invalid CSS selector "${request.selector}": ${result.message || 'querySelector threw'}`;
+    } else if (reason === 'expect-mismatch') {
+      const expected = result.expected || {};
+      const actual = result.actual || {};
+      message = `target mismatch: expected ${expected.role ? `role "${expected.role}" ` : ''}`
+        + `${expected.name ? `name containing "${expected.name}"` : ''}, `
+        + `got ${actual.role || 'element'} "${actual.name || ''}". Refusing to act.`;
+    } else {
+      message = `no element matched ${label}${request.role ? ` with role "${request.role}"` : ''}. `
+        + 'Use bidi_find to inspect candidates, or bidi_snapshot for the current refs.';
+    }
+    if (meta?.name && reason !== 'not-visible') {
+      message += ` Known target: ${meta.role || 'element'} "${meta.name}".`;
+    }
+    return new Error(message);
+  }
+
+  /** Backwards-compatible alias for callers that only pass a uid. */
+  async resolve(pageId, uid) {
+    return this.locate({ pageId, uid });
+  }
+
+  /** Give a freshly created tab a moment to commit its first URL. */
+  async #settleNewPage(pageId, timeoutMs = 600) {
+    const deadline = Date.now() + timeoutMs;
+    let page = null;
+    for (;;) {
+      await this.refreshPages().catch(() => {});
+      page = this.#pages.get(pageId) || null;
+      if (page?.url && page.url !== 'about:blank') return page;
+      if (Date.now() >= deadline) return page;
+      await sleep(80);
+    }
+  }
+
+  /**
+   * Wait briefly after an action for a same-page navigation or a new top-level
+   * page. A navigation is a blocking change: callers must not keep acting on
+   * the old document. A dialog is returned immediately because the page is
+   * paused and further script evaluation would hang.
+   */
+  async waitForNavigation({ pageId, since = Date.now(), minWaitMs = 120, timeoutMs = 900 } = {}) {
+    const started = Date.now();
+    const initialUrl = this.#pages.get(pageId)?.url || '';
+    let navigationSeen = false;
+    let lastError = null;
+    for (;;) {
+      const elapsed = Date.now() - started;
+      const events = this.#activity.filter((item) => item.at > since);
+      const dialog = events.find((item) => item.kind === 'dialog'
+        && (!item.pageId || item.pageId === pageId));
+      if (dialog) {
+        return {
+          navigated: false, dialog: { type: dialog.type, text: dialog.text || '' },
+          waitedMs: Date.now() - started,
+        };
+      }
+      const created = events.find((item) => item.kind === 'pageCreated');
+      if (created) {
+        const page = await this.#settleNewPage(created.pageId);
+        return {
+          navigated: true, newPageId: created.pageId, samePage: false,
+          url: page?.url ?? created.url ?? '', title: page?.title ?? '',
+          waitedMs: Date.now() - started,
+        };
+      }
+      if (events.some((item) => item.kind === 'navigation' && item.pageId === pageId)) navigationSeen = true;
+      // Cheap path: no navigation event yet. Only probe location.href once the
+      // minimum wait has elapsed, instead of a round-trip on every loop.
+      if (!navigationSeen && elapsed < minWaitMs) {
+        await sleep(40);
+        continue;
+      }
+      let currentUrl = initialUrl;
+      // A script.evaluate can hang behind a modal; race it with a short probe.
+      const probe = await Promise.race([
+        this.evaluateOn(pageId, 'location.href').catch((error) => {
+          lastError = String(error.message || error);
+          return null;
+        }),
+        sleep(200).then(() => null),
+      ]);
+      if (probe !== null) currentUrl = String(probe || initialUrl);
+      if (currentUrl && currentUrl !== initialUrl) {
+        await this.refreshPages().catch(() => {});
+        const page = this.#pages.get(pageId);
+        return {
+          navigated: true, samePage: true, pageId,
+          url: page?.url ?? currentUrl, title: page?.title ?? '',
+          waitedMs: Date.now() - started,
+        };
+      }
+      if (!navigationSeen && elapsed >= minWaitMs) {
+        return { navigated: false, waitedMs: Date.now() - started };
+      }
+      if (elapsed >= timeoutMs) {
+        if (!navigationSeen) return { navigated: false, waitedMs: elapsed };
+        await this.refreshPages().catch(() => {});
+        const page = this.#pages.get(pageId);
+        return {
+          navigated: true, samePage: true, pageId,
+          url: page?.url ?? initialUrl, title: page?.title ?? '',
+          waitedMs: elapsed, timedOut: true, error: lastError,
+        };
+      }
+      await sleep(40);
+    }
+  }
+
+  async click({
+    pageId, uid, selector, text, role, index = 0, x, y,
+    button = 'left', clickCount = 1, delayMs = 40, pointer = 'mouse',
+    waitAfter = 'none', quietMs = 200,
+    waitForNavigation = true, navigationTimeoutMs = 900,
+    expectName = '', expectRole = '',
+  } = {}) {
+    const usePoint = Number.isFinite(Number(x)) && Number.isFinite(Number(y));
+    let target = null;
+    let px;
+    let py;
+    if (usePoint) {
+      px = Number(x);
+      py = Number(y);
+    } else {
+      if (!uid && !selector && !text && !role) {
+        throw new Error('click needs uid, selector, text/role, or x/y coordinates');
+      }
+      target = await this.locate({
+        pageId, uid, selector, text, role, index, expectName, expectRole,
+      });
+      px = target.rect.x + target.rect.width / 2;
+      py = target.rect.y + target.rect.height / 2;
+    }
+    const pointerType = pointer === 'touch' ? 'touch' : 'mouse';
+    const buttonCode = button === 'right' ? 2 : button === 'middle' ? 1 : 0;
+    const count = Math.max(1, Math.min(3, Number(clickCount) || 1));
+    const delay = Math.max(0, Math.min(1000, Number(delayMs) || 0));
+    const actions = [
+      { type: 'pointerMove', x: px, y: py, origin: 'viewport', duration: 0 },
+      { type: 'pause', duration: 20 },
+    ];
+    for (let indexStep = 0; indexStep < count; indexStep += 1) {
+      actions.push({ type: 'pointerDown', button: buttonCode });
+      actions.push({ type: 'pause', duration: delay });
+      actions.push({ type: 'pointerUp', button: buttonCode });
+      if (indexStep < count - 1) actions.push({ type: 'pause', duration: 30 });
+    }
+    const navigationSince = Date.now();
     await this.#client.send('input.performActions', {
       context: pageId,
       actions: [{
-        type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
-        actions: [
-          { type: 'pointerMove', x: rect.x, y: rect.y, origin: 'viewport' },
-          { type: 'pointerDown', button: 0 },
-          { type: 'pointerUp', button: 0 },
-        ],
+        type: 'pointer',
+        id: pointerType === 'touch' ? 'touch' : 'mouse',
+        parameters: { pointerType },
+        actions,
       }],
     });
-    await sleep(60);
-    return { clicked: true, pageId, uid, x: rect.x, y: rect.y, tag: rect.tag };
+    await sleep(40);
+    const navigation = waitForNavigation !== false
+      ? await this.waitForNavigation({ pageId, since: navigationSince, timeoutMs: navigationTimeoutMs })
+      : null;
+    if (!navigation?.navigated && (waitAfter === 'stable' || waitAfter === true)) {
+      await this.waitStable({ pageId, quietMs, timeoutMs: 1200 });
+    }
+    return {
+      clicked: true, pageId, uid: target?.uid ?? null, x: px, y: py,
+      tag: target?.tag ?? null, pointer: pointerType,
+      relocated: Boolean(target?.relocated), via: usePoint ? 'coords' : (target?.via ?? 'unknown'),
+      ...(navigation ? { navigation } : {}),
+    };
   }
 
-  async fill({ pageId, uid, value }) {
-    const text = String(value ?? '');
-    await this.resolve(pageId, uid);
-    const focused = await this.evaluateOn(pageId, focusExpression(uid));
-    if (!focused) throw new Error(`stale ref "${uid}". Call bidi_snapshot again.`);
-    if (text.length <= 200) {
+  async fill({
+    pageId, uid, selector, text, role, index = 0, value,
+    waitAfter = 'none', quietMs = 200,
+    expectName = '', expectRole = '',
+  } = {}) {
+    const content = String(value ?? '');
+    if (!uid && !selector && !text && !role) {
+      throw new Error('fill needs uid, selector or text to identify the field');
+    }
+    const target = await this.locate({
+      pageId, uid, selector, text, role, index, expectName, expectRole,
+    });
+    const doc = this.#refDoc.get(pageId) || '';
+    const focusedRaw = await this.evaluateOn(pageId, focusExpression(target.uid, doc));
+    let focused;
+    try { focused = JSON.parse(String(focusedRaw)); } catch { focused = null; }
+    if (!focused?.ok) {
+      throw new Error(`could not focus ref "${target.uid}" (${focused?.reason || 'focus failed'})`);
+    }
+    if (content.length <= 200) {
       // Select existing content first, so fill replaces instead of appending.
       await this.#client.send('input.performActions', {
         context: pageId,
@@ -625,15 +1006,24 @@ export class BrowserManager {
         }],
       });
       const keys = [];
-      for (const char of text) keys.push({ type: 'keyDown', value: char }, { type: 'keyUp', value: char });
+      for (const char of content) keys.push({ type: 'keyDown', value: char }, { type: 'keyUp', value: char });
       await this.#client.send('input.performActions', {
         context: pageId, actions: [{ type: 'key', id: 'keyboard', actions: keys }],
       });
     } else {
-      await this.evaluateOn(pageId, setValueExpression(uid, text));
+      const setRaw = await this.evaluateOn(pageId, setValueExpression(target.uid, content, doc));
+      let setResult;
+      try { setResult = JSON.parse(String(setRaw)); } catch { setResult = null; }
+      if (!setResult?.ok) throw new Error(`could not set the value of ref "${target.uid}"`);
     }
     await sleep(40);
-    return { filled: true, pageId, uid, length: text.length };
+    if (waitAfter === 'stable' || waitAfter === true) {
+      await this.waitStable({ pageId, quietMs, timeoutMs: 1200 });
+    }
+    return {
+      filled: true, pageId, uid: target.uid, length: content.length,
+      relocated: Boolean(target.relocated), contentEditable: Boolean(focused.contentEditable),
+    };
   }
 
   async #keyActions(pageId, downKeys, upKeys) {
@@ -646,10 +1036,16 @@ export class BrowserManager {
     });
   }
 
-  async press({ pageId, key, uid }) {
-    if (uid) {
-      const focused = await this.evaluateOn(pageId, focusExpression(uid));
-      if (!focused) throw new Error(`stale ref "${uid}". Call bidi_snapshot again.`);
+  async press({ pageId, key, uid, selector, text, role, index = 0, expectName = '', expectRole = '' }) {
+    let target = null;
+    if (uid || selector || text || role) {
+      target = await this.locate({
+        pageId, uid, selector, text, role, index, expectName, expectRole,
+      });
+      const raw = await this.evaluateOn(pageId, focusExpression(target.uid, this.#refDoc.get(pageId) || ''));
+      let focused;
+      try { focused = JSON.parse(String(raw)); } catch { focused = null; }
+      if (!focused?.ok) throw new Error(`could not focus ref "${target.uid}" (${focused?.reason || 'focus failed'})`);
     }
     const parts = String(key || '').split('+').map((part) => part.trim()).filter(Boolean);
     if (parts.length === 0) throw new Error('press needs a key');
@@ -658,42 +1054,135 @@ export class BrowserManager {
     const value = KEY_SPECIAL[last.toLowerCase()] ?? last;
     await this.#keyActions(pageId, [...modifiers, value], [...modifiers].reverse());
     await sleep(40);
-    return { pressed: true, pageId, key: String(key) };
+    return {
+      pressed: true, pageId, key: String(key),
+      uid: target?.uid ?? null, relocated: Boolean(target?.relocated),
+    };
   }
 
-  async hover({ pageId, uid }) {
-    const rect = await this.resolve(pageId, uid);
+  async hover({
+    pageId, uid, selector, text, role, index = 0, x, y,
+    expectName = '', expectRole = '',
+  }) {
+    const usePoint = Number.isFinite(Number(x)) && Number.isFinite(Number(y));
+    let target = null;
+    let px;
+    let py;
+    if (usePoint) {
+      px = Number(x);
+      py = Number(y);
+    } else {
+      if (!uid && !selector && !text && !role) {
+        throw new Error('hover needs uid, selector, text/role, or x/y coordinates');
+      }
+      target = await this.locate({
+        pageId, uid, selector, text, role, index, expectName, expectRole,
+      });
+      px = target.rect.x + target.rect.width / 2;
+      py = target.rect.y + target.rect.height / 2;
+    }
     await this.#client.send('input.performActions', {
       context: pageId,
       actions: [{
         type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
-        actions: [{ type: 'pointerMove', x: rect.x, y: rect.y, origin: 'viewport' }],
+        actions: [{ type: 'pointerMove', x: px, y: py, origin: 'viewport' }],
       }],
     });
-    return { hovered: true, pageId, uid };
+    return {
+      hovered: true, pageId, uid: target?.uid ?? null, x: px, y: py,
+      relocated: Boolean(target?.relocated),
+    };
   }
 
-  async scroll({ pageId, dx = 0, dy = 0, uid }) {
-    if (uid) {
-      await this.resolve(pageId, uid);
+  async scroll({ pageId, dx = 0, dy = 0, pages = 0, uid, selector, text, role } = {}) {
+    const raw = await this.evaluateOn(pageId, scrollExpression({ uid, selector, text, role, dx, dy, pages }));
+    let parsed;
+    try { parsed = JSON.parse(String(raw)); } catch { parsed = { scrolled: true }; }
+    if (parsed.error) {
+      throw new Error(parsed.error === 'bad-selector'
+        ? `invalid CSS selector "${selector}": ${parsed.message || 'querySelector threw'}`
+        : `stale ref "${uid}": not in the current snapshot store; pass selector/text or run bidi_snapshot.`);
     }
-    const script = uid
-      ? `(() => { const s = window.__dshBidiRefs; s.els.get(${JSON.stringify(uid)}).scrollIntoView({ block: 'center' }); return true; })()`
-      : `(() => { window.scrollBy(${Number(dx) || 0}, ${Number(dy) || 0}); return true; })()`;
-    await this.evaluateOn(pageId, script);
-    return { scrolled: true, pageId, dx: Number(dx) || 0, dy: Number(dy) || 0, uid: uid ?? null };
+    if (parsed.uid) {
+      // Keep the descriptor captured by the snapshot/locate call; scrolling
+      // only needs to refresh the document association.
+      if (parsed.doc) this.#refDoc.set(pageId, parsed.doc);
+      if (!this.#refMeta.get(pageId)?.has(parsed.uid)) {
+        this.#rememberRefs(pageId, parsed.doc, {
+          [parsed.uid]: { role: '', name: '', tag: '', selector: '', rect: null },
+        });
+      }
+    } else if (parsed.doc) {
+      this.#refDoc.set(pageId, parsed.doc);
+    }
+    return {
+      pageId, dx: Number(dx) || 0, dy: Number(dy) || 0, pages: Number(pages) || 0,
+      ...parsed,
+    };
   }
 
-  async evaluate({ pageId, expression, awaitPromise = false }) {
+  /** Wheel scroll at a viewport point (the sidebar panel's takeover path). */
+  async wheel({ pageId, x = 0, y = 0, dx = 0, dy = 0 } = {}) {
+    await this.ensure();
+    this.page(pageId);
+    const px = Math.max(0, Number(x) || 0);
+    const py = Math.max(0, Number(y) || 0);
+    await this.#client.send('input.performActions', {
+      context: pageId,
+      actions: [{
+        type: 'wheel', id: 'wheel',
+        actions: [{
+          type: 'scroll', x: px, y: py, origin: 'viewport',
+          deltaX: Number(dx) || 0, deltaY: Number(dy) || 0,
+        }],
+      }],
+    });
+    return { wheeled: true, pageId, x: px, y: py, dx: Number(dx) || 0, dy: Number(dy) || 0 };
+  }
+
+  /** Type text into whatever currently has focus (human takeover typing). */
+  async typeText({ pageId, text } = {}) {
+    await this.ensure();
+    this.page(pageId);
+    const value = String(text ?? '');
+    if (!value) return { typed: 0, pageId };
+    const actions = [];
+    for (const char of value) {
+      if (char === '\n') {
+        actions.push({ type: 'keyDown', value: '\uE007' }, { type: 'keyUp', value: '\uE007' });
+      } else if (char === '\t') {
+        actions.push({ type: 'keyDown', value: '\uE004' }, { type: 'keyUp', value: '\uE004' });
+      } else {
+        actions.push({ type: 'keyDown', value: char }, { type: 'keyUp', value: char });
+      }
+    }
+    await this.#client.send('input.performActions', {
+      context: pageId, actions: [{ type: 'key', id: 'keyboard', actions }],
+    });
+    return { typed: value.length, pageId };
+  }
+
+  async evaluate({ pageId, expression, awaitPromise = true }) {
     if (!this.getConfig().allowScript) throw new Error('script execution is disabled (allowScript=false)');
     const value = await this.evaluateOn(pageId, String(expression), { awaitPromise });
     return { pageId, value: value === undefined ? null : value };
   }
 
-  async waitFor({ pageId, text, selector, gone = false, timeoutMs = 5000 }) {
+  async waitFor({ pageId, text, selector, gone = false, timeoutMs = 5000, ms, stable, quietMs = 200, signal } = {}) {
+    if (ms !== undefined && ms !== null) {
+      const delay = Math.max(0, Math.min(60000, Number(ms) || 0));
+      signal?.throwIfAborted?.();
+      await sleep(delay);
+      return { pageId, delayed: true, waitedMs: delay };
+    }
+    if (stable) return this.waitStable({ pageId, quietMs, timeoutMs, selector });
+    if (text === undefined && selector === undefined) {
+      throw new Error('wait needs text, selector, ms (a plain delay) or stable (DOM quiet)');
+    }
     const started = Date.now();
     const expression = waitExpression({ text, selector, gone });
     while (Date.now() - started < timeoutMs) {
+      signal?.throwIfAborted?.();
       const ok = await this.evaluateOn(pageId, expression, { awaitPromise: true });
       if (ok === true) return { pageId, matched: true, waitedMs: Date.now() - started };
       await sleep(120);
@@ -701,28 +1190,207 @@ export class BrowserManager {
     throw new Error(`waitFor timed out after ${timeoutMs}ms (${selector || text || 'condition'})`);
   }
 
-  async screenshot({ pageId, fullPage = false, uid, saveTo }) {
+  /** Wait until the DOM has been quiet for `quietMs` (MutationObserver). */
+  async waitStable({ pageId, quietMs = 200, timeoutMs = 3000, selector } = {}) {
+    const started = Date.now();
+    const raw = await this.evaluateOn(
+      pageId,
+      stabilityExpression({ quietMs, timeoutMs, selector }),
+      { awaitPromise: true },
+    );
+    let parsed;
+    try { parsed = JSON.parse(String(raw)); } catch { parsed = { stable: false }; }
+    return { pageId, ...parsed, waitedMs: parsed.waitedMs ?? Date.now() - started };
+  }
+
+  /** Evaluate one text/selector condition immediately (used by web_act assert). */
+  async checkCondition({ pageId, text, selector, gone = false, urlContains } = {}) {
+    if (urlContains) {
+      const url = String(await this.evaluateOn(pageId, 'location.href') ?? '');
+      return { ok: url.includes(String(urlContains)), url, contains: String(urlContains) };
+    }
+    const ok = await this.evaluateOn(pageId, waitExpression({ text, selector, gone }), { awaitPromise: true });
+    return { ok: ok === true, text, selector, gone };
+  }
+
+  async select({
+    pageId, uid, selector, text, role, index = 0, value, label, optionIndex,
+    expectName = '', expectRole = '',
+  } = {}) {
+    const target = await this.locate({
+      pageId, uid, selector, text, role, index, expectName, expectRole,
+    });
+    const raw = await this.evaluateOn(pageId, selectExpression(target.uid, { value, label, index: optionIndex }));
+    let parsed;
+    try { parsed = JSON.parse(String(raw)); } catch { parsed = null; }
+    if (!parsed?.ok) {
+      const options = parsed?.options?.map((item) => `${item.value}=${item.text}`).join(', ') || '';
+      throw new Error(`select failed on ref "${target.uid}": ${parsed?.reason || 'unknown'}${
+        options ? `; options: ${options}` : ''}`);
+    }
+    return { pageId, uid: target.uid, value: parsed.value, text: parsed.text };
+  }
+
+  async check({
+    pageId, uid, selector, text, role, index = 0, checked = true,
+    expectName = '', expectRole = '',
+  } = {}) {
+    const target = await this.locate({
+      pageId, uid, selector, text, role, index, expectName, expectRole,
+    });
+    const current = await this.evaluateOn(
+      pageId,
+      `(() => { const s = window.__dshBidiRefs; const el = s && s.els.get(${JSON.stringify(target.uid)}); return el ? Boolean(el.checked) : null; })()`,
+    );
+    if (current === null || current === undefined) {
+      throw new Error(`ref "${target.uid}" has no checked state`);
+    }
+    const changed = Boolean(current) !== Boolean(checked);
+    if (changed) await this.click({ pageId, uid: target.uid, waitAfter: 'stable' });
+    return { pageId, uid: target.uid, checked: Boolean(checked), previous: Boolean(current), changed };
+  }
+
+  /** Compact page state: focus, dialogs, loading, overlays, scroll, readiness. */
+  async state({ pageId } = {}) {
+    const raw = await this.evaluateOn(pageId, stateExpression());
+    let parsed;
+    try { parsed = JSON.parse(String(raw)); } catch { parsed = {}; }
+    this.#rememberPage(pageId, parsed);
+    return { pageId, ...parsed };
+  }
+
+  /**
+   * Self-check: port, session, a live round-trip per page, pending dialogs and
+   * download state, with hints for whatever is wrong.
+   */
+  async doctor() {
+    const config = this.getConfig();
+    const checks = [];
+    const add = (name, ok, detail = '') => checks.push({ name, ok: Boolean(ok), detail });
+    add('debug port', await isPortOpen(config.debugPort), `127.0.0.1:${config.debugPort}`);
+    add('BiDi session', this.connected);
+    let pages = [];
+    if (this.connected) {
+      try {
+        pages = (await this.refreshPages()).pages;
+        add('page tree', true, `${pages.length} top-level page(s)`);
+      } catch (error) {
+        add('page tree', false, error.message);
+      }
+      for (const page of pages.slice(0, 3)) {
+        if (/^(about|chrome|resource):/i.test(String(page.url || ''))) {
+          add(`page ${page.id}`, true, `skipped browser-internal page · ${page.url}`);
+          continue;
+        }
+        const started = Date.now();
+        try {
+          const value = await this.evaluateOn(page.id, '1+1');
+          add(`page ${page.id}`, value === 2, `${Date.now() - started}ms · ${page.url || 'about:blank'}`);
+        } catch (error) {
+          const message = String(error.message || error);
+          // Privileged browser pages reject script.evaluate; that is not a
+          // fault in the page the agent is driving.
+          add(`page ${page.id}`, /unsupported operation/i.test(message), `${message} · ${page.url || ''}`);
+        }
+      }
+    }
+    add('dialogs', this.#dialogs.length === 0, this.#dialogs.length
+      ? `${this.#dialogs.length} pending; run bidi_dialog` : 'none pending');
+    add('downloads', true, this.#downloadBehavior
+      ? (this.#downloadBehavior.type === 'allowed' ? `allowed → ${this.#downloadBehavior.destinationFolder}` : 'denied')
+      : 'browser default');
+    const hints = [];
+    if (!this.connected) hints.push('Run bidi_launch to start Firefox (or check firefoxPath / debugPort).');
+    else if (pages.length === 0) hints.push('No page is open; call bidi_open_page.');
+    if (this.#dialogs.length) hints.push('A dialog is blocking the page: bidi_dialog accept=true.');
+    const failed = checks.filter((check) => !check.ok);
+    if (failed.length) hints.push(`Failed checks: ${failed.map((check) => check.name).join(', ')}.`);
+    return {
+      ok: failed.length === 0, checks, hints,
+      status: this.status(),
+      config: {
+        firefoxPath: config.firefoxPath, profilePath: config.profilePath,
+        headless: config.headless, autoLaunch: config.autoLaunch,
+      },
+    };
+  }
+
+  async screenshot({
+    pageId, fullPage = false, uid, selector, text, role, index = 0, saveTo,
+    format = 'png', quality, scale, waitStable: waitForStable = true, quietMs = 120,
+    clip, clipX, clipY, clipWidth, clipHeight, force = false, maxWidth, maxHeight,
+    expectName = '', expectRole = '',
+  } = {}) {
     await this.ensure();
     this.page(pageId);
-    let clip;
+    if (waitForStable) await this.waitStable({ pageId, quietMs, timeoutMs: 1200 });
+    let clipBox = null;
     let restoreViewport = null;
-    if (uid) {
-      const rect = await this.resolve(pageId, uid);
-      clip = { type: 'box', x: Math.max(0, rect.x - 4), y: Math.max(0, rect.y - 4), width: rect.width + 8, height: rect.height + 8 };
+    if (uid || selector || text) {
+      const target = await this.locate({
+        pageId, uid, selector, text, role, index, expectName, expectRole,
+      });
+      clipBox = {
+        type: 'box',
+        x: Math.max(0, target.rect.x - 4),
+        y: Math.max(0, target.rect.y - 4),
+        width: Math.max(1, target.rect.width + 8),
+        height: Math.max(1, target.rect.height + 8),
+      };
+    } else if (clip || (Number(clipWidth) > 0 && Number(clipHeight) > 0)) {
+      const box = clip || { x: clipX, y: clipY, width: clipWidth, height: clipHeight };
+      clipBox = {
+        type: 'box',
+        x: Math.max(0, Number(box.x) || 0),
+        y: Math.max(0, Number(box.y) || 0),
+        width: Math.max(1, Number(box.width) || 1),
+        height: Math.max(1, Number(box.height) || 1),
+      };
+    }
+    const wantsDownscale = (Number(scale) > 0 && Number(scale) < 1)
+      || Number(maxWidth) > 0 || Number(maxHeight) > 0;
+    let pageSize = null;
+    if (fullPage || wantsDownscale) {
+      pageSize = JSON.parse(String(await this.evaluateOn(pageId,
+        'JSON.stringify({w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight, '
+        + 'iw: window.innerWidth, ih: window.innerHeight})') || '{}'));
     }
     if (fullPage) {
-      const size = JSON.parse(String(await this.evaluateOn(pageId,
-        'JSON.stringify({w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight})') || '{}'));
-      const width = Math.max(320, Math.min(3840, Number(size.w) || 1280));
-      const height = Math.max(200, Math.min(12000, Number(size.h) || 800));
-      restoreViewport = { width, height };
+      const width = Math.max(320, Math.min(3840, Number(pageSize?.w) || 1280));
+      const height = Math.max(200, Math.min(12000, Number(pageSize?.h) || 800));
+      restoreViewport = true;
       await this.#client.send('browsingContext.setViewport', { context: pageId, viewport: { width, height } });
       await sleep(120);
+      if (waitForStable) await this.waitStable({ pageId, quietMs, timeoutMs: 1200 });
+    }
+    let effectiveScale = Number(scale) > 0 && Number(scale) < 1 ? Number(scale) : 1;
+    const baseWidth = fullPage ? Number(pageSize?.w) : Number(pageSize?.iw);
+    const baseHeight = fullPage ? Number(pageSize?.h) : Number(pageSize?.ih);
+    if (Number(maxWidth) > 0 && baseWidth > 0) effectiveScale = Math.min(effectiveScale, Number(maxWidth) / baseWidth);
+    if (Number(maxHeight) > 0 && baseHeight > 0) effectiveScale = Math.min(effectiveScale, Number(maxHeight) / baseHeight);
+    effectiveScale = Math.max(0.05, Math.min(1, effectiveScale));
+    const downscale = effectiveScale < 0.999;
+    const requestedJpeg = /^jpe?g$/i.test(String(format));
+    // A scaled JPEG would need a JPEG decoder; capture PNG and downscale it.
+    const captureJpeg = requestedJpeg && !downscale;
+    if (force) {
+      // Wait for two animation frames so the capture is taken after a fresh
+      // paint, not from a frame that was already on screen.
+      try {
+        await this.evaluateOn(pageId,
+          'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+          { awaitPromise: true });
+      } catch { /* page may reject rAF while hidden; capture anyway */ }
     }
     let data;
     try {
-      const params = { context: pageId, format: { type: 'image/png' } };
-      if (clip) params.clip = clip;
+      const imageType = captureJpeg ? 'image/jpeg' : 'image/png';
+      const imageFormat = { type: imageType };
+      if (imageType === 'image/jpeg' && quality !== undefined) {
+        imageFormat.quality = Math.max(0, Math.min(1, Number(quality) || 0.7));
+      }
+      const params = { context: pageId, format: imageFormat };
+      if (clipBox) params.clip = clipBox;
       ({ data } = await this.#client.send('browsingContext.captureScreenshot', params));
     } finally {
       if (restoreViewport) {
@@ -730,18 +1398,91 @@ export class BrowserManager {
       }
     }
     if (!data) throw new Error('screenshot returned no data');
+    let output = Buffer.from(data, 'base64');
+    let outputWidth = null;
+    let outputHeight = null;
+    let note = null;
+    let finalFormat = captureJpeg ? 'jpg' : 'png';
+    if (downscale) {
+      try {
+        const scaled = downscalePng(output, effectiveScale);
+        output = scaled.buffer;
+        outputWidth = scaled.width;
+        outputHeight = scaled.height;
+      } catch (error) {
+        note = `downscale failed (${error.message}); returned the unscaled PNG`;
+        effectiveScale = 1;
+      }
+    } else if (!captureJpeg) {
+      try {
+        const info = pngInfo(output);
+        outputWidth = info.width;
+        outputHeight = info.height;
+      } catch { /* dimensions stay unknown */ }
+    }
+    if (requestedJpeg && !captureJpeg && !note) {
+      note = 'scale/maxWidth/maxHeight requested, so the image is PNG (JPEG cannot be downscaled here)';
+    }
+    const frameId = `frame-${++this.#shotSeq}`;
+    const extension = finalFormat;
     let file = String(saveTo || '').trim();
     if (!file) {
       mkdirSync(OUTPUT_DIR, { recursive: true });
-      file = path.join(OUTPUT_DIR, `shot-${Date.now()}.png`);
+      file = path.join(OUTPUT_DIR, `shot-${Date.now()}-${frameId}.${extension}`);
     } else if (!path.isAbsolute(file)) {
       mkdirSync(OUTPUT_DIR, { recursive: true });
       file = path.join(OUTPUT_DIR, file);
     } else {
       mkdirSync(path.dirname(file), { recursive: true });
     }
-    writeFileSync(file, Buffer.from(data, 'base64'));
-    return { pageId, path: file, bytes: Buffer.byteLength(data, 'base64'), fullPage };
+    // Requesting JPEG together with a downscale yields PNG; keep the suffix honest.
+    if (finalFormat === 'png' && /\.jpe?g$/i.test(file)) file = file.replace(/\.jpe?g$/i, '.png');
+    writeFileSync(file, output);
+    return {
+      pageId, path: file, bytes: output.length, fullPage,
+      frameId, capturedAt: Date.now(), format: finalFormat,
+      requestedFormat: requestedJpeg ? 'jpeg' : 'png',
+      scale: effectiveScale, width: outputWidth, height: outputHeight,
+      forced: Boolean(force), clip: clipBox, note,
+    };
+  }
+
+  /**
+   * Capture one viewport frame without touching disk. This is the sidebar's
+   * live-view primitive: it skips the settle wait and the downscale path so a
+   * poll costs one BiDi round-trip.
+   */
+  async captureFrame({ pageId, format = 'jpeg', quality = 0.6 } = {}) {
+    await this.ensure();
+    this.peek(pageId);
+    const jpeg = /^jpe?g$/i.test(String(format));
+    const imageFormat = { type: jpeg ? 'image/jpeg' : 'image/png' };
+    if (jpeg) imageFormat.quality = Math.max(0, Math.min(1, Number(quality) || 0.6));
+    const { data } = await this.#client.send('browsingContext.captureScreenshot', {
+      context: pageId, format: imageFormat,
+    });
+    if (!data) throw new Error('screenshot returned no data');
+    return {
+      data,
+      format: jpeg ? 'jpeg' : 'png',
+      bytes: Math.floor((String(data).length * 3) / 4),
+      capturedAt: Date.now(),
+    };
+  }
+
+  /**
+   * Cheap URL/title/visible-dialog signature for a before/after delta. It does
+   * not mark the page as model-touched; frame polling must not steal that.
+   */
+  async pageSignature(pageId) {
+    const id = pageId || this.lastPageId;
+    if (!id) return null;
+    try {
+      const raw = await this.evaluateOn(id, signatureExpression(), { awaitPromise: false, track: false });
+      return JSON.parse(String(raw || '{}'));
+    } catch {
+      return null;
+    }
   }
 
   async cookies({ pageId, action = 'list', cookie }) {
