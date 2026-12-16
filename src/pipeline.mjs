@@ -1,16 +1,20 @@
 // pipeline.mjs — the middleware every tool call crosses:
-//   lease check → judge (optional) → dispatch → cache/trace
-// The judge can skip (read tools with a fresh cache), rewrite (whitelisted
-// tools) or execute. Any judge failure falls back to execute.
+//   page default → lease check → guard (optional, deny-only) → dispatch →
+//   change notices (on success and on failure) → trace.
+// The judge is a System One decision model: it answers typed questions and never
+// generates text. Every use is fail-open, and the only place it can change an
+// outcome is the guard, which can refuse but never approve.
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { diffSignatures } from './page-diff.mjs';
+import { captcha, guard, stall, verify } from './decisions.mjs';
 
-const CACHE_TTL_MS = 5000;
 const PAGE_DIFF_TOOLS = new Set([
-  'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_navigate', 'bidi_reload',
+  'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_navigate',
   'bidi_select', 'bidi_check', 'bidi_dialog', 'bidi_upload', 'web_act',
 ]);
+const NAVIGATION_REPORTING = ['bidi_navigate', 'bidi_open_page', 'web_open', 'web_follow'];
+const CHANGE_NOTICE_EXEMPT = ['bidi_events', 'bidi_download', 'web_act'];
 
 /** Stable owner key for leases and recent-call history. */
 export function ownerOf(exec) {
@@ -19,19 +23,24 @@ export function ownerOf(exec) {
   return String(id);
 }
 
-function stableJson(value) {
-  try {
-    return JSON.stringify(value ?? {});
-  } catch {
-    return '{}';
+/** Render change notices as one line, for the failure path where no result carries them. */
+function describeNotes({ pageDiff, pageChanged, changes }) {
+  const parts = [];
+  if (pageChanged) parts.push(`page moved to ${pageChanged.to.url}`);
+  if (pageDiff?.dialogs?.added?.length) parts.push(`dialogs added: ${pageDiff.dialogs.added.join(' / ')}`);
+  if (pageDiff?.content) parts.push('page content changed');
+  for (const change of changes) {
+    if (change.kind === 'dialog') parts.push(`dialog opened: ${change.text}`);
+    else if (change.kind === 'pageCreated') parts.push(`new page ${change.pageId}`);
+    else if (change.kind === 'download') parts.push(`download ${change.status}: ${change.text}`);
   }
+  return parts.length ? `[the page changed during this call] ${parts.join('; ')}` : '';
 }
 
 export class Pipeline {
-  #cache = new Map();
   #recent = new Map();
   #trace = [];
-  #stats = { calls: 0, skipped: 0, rewritten: 0, failed: 0 };
+  #stats = { calls: 0, failed: 0, guarded: 0, denied: 0 };
 
   constructor({ getConfig, judge, browser, leases, gate, logger }) {
     this.getConfig = getConfig;
@@ -80,6 +89,86 @@ export class Pipeline {
     }
   }
 
+  /**
+   * Everything the call changed on the page. Read once and used by both
+   * outcomes: a failed call that still moved the page must say so, or the model
+   * retries against a document that is already gone.
+   */
+  async #observe({ def, pageId, diffPage, beforeSignature, canDiff, before, started, value }) {
+    const afterSignature = beforeSignature && canDiff
+      ? await this.browser.pageSignature(diffPage)
+      : null;
+    const pageDiff = afterSignature ? diffSignatures(beforeSignature, afterSignature) : null;
+    const after = this.#pageInfo(pageId);
+    const reportsNavigation = Boolean(value?.navigation?.navigated)
+      || value?.stopped?.reason === 'navigation'
+      || NAVIGATION_REPORTING.includes(def.name);
+    const pageChanged = !reportsNavigation && pageId && before && after && before.url && after.url
+      && (before.url !== after.url || (before.title && after.title && before.title !== after.title))
+      ? { from: { url: before.url, title: before.title }, to: { url: after.url, title: after.title } }
+      : null;
+    const changes = [];
+    if (pageId && !CHANGE_NOTICE_EXEMPT.includes(def.name)) {
+      const events = typeof this.browser.activity === 'function'
+        ? this.browser.activity({ since: started, limit: 50 }).events
+        : [];
+      for (const event of events) {
+        if (event.kind === 'dialog') {
+          if (value?.navigation?.dialog) continue;
+          changes.push({
+            kind: 'dialog', pageId: event.pageId, type: event.type,
+            text: String(event.text || '').slice(0, 200),
+          });
+        } else if (event.kind === 'pageCreated') {
+          if (value?.navigation?.newPageId === event.pageId) continue;
+          changes.push({ kind: 'pageCreated', pageId: event.pageId, url: event.url });
+        } else if (event.kind === 'pageDestroyed') {
+          changes.push({ kind: 'pageDestroyed', pageId: event.pageId });
+        } else if (event.kind === 'downloadStarted' || event.kind === 'downloadFinished') {
+          changes.push({
+            kind: 'download',
+            status: event.kind === 'downloadFinished' ? (event.status || 'finished') : 'started',
+            pageId: event.pageId, text: String(event.text || '').slice(0, 160), url: event.url,
+          });
+        }
+      }
+    }
+    return { after, afterSignature, pageDiff, pageChanged, changes: changes.slice(0, 10) };
+  }
+
+  /** Decision-model hints that only ever add information to a result. */
+  async #hints({ def, args, value, diffPage, notes, owner, signal }) {
+    if (!this.judge?.enabled?.()) return null;
+    const hints = {};
+    // A verification widget that merely lives in the DOM looks exactly like one
+    // that blocks the page, so ask only when a dialog or modal is on screen.
+    if (PAGE_DIFF_TOOLS.has(def.name) && notes.afterSignature?.dialogs?.length && diffPage) {
+      let state = null;
+      try { state = await this.browser.state({ pageId: diffPage }); } catch { state = null; }
+      if (state) {
+        const verdict = await captcha(this.judge, { page: notes.afterSignature, state, action: def.name, signal });
+        if (verdict) hints.captcha = verdict;
+      }
+    }
+    // A batch reports its own steps, so the decision model can say whether they
+    // added up to anything. It never retries on its own.
+    if (def.name === 'web_act' && Array.isArray(value?.steps)) {
+      const verdict = await verify(this.judge, {
+        steps: value.steps, page: notes.after, diff: notes.pageDiff,
+        content: notes.afterSignature, goal: args?.goal, signal,
+      });
+      if (verdict) hints.verify = verdict;
+    }
+    const recent = this.#recentOf(owner);
+    if (recent.length >= 3 && recent.slice(-3).every((entry) => entry.tool === def.name)) {
+      const verdict = await stall(this.judge, { recent, signal });
+      if (verdict?.looping) {
+        hints.hint = 'the same tool keeps returning; check whether the page actually changed before retrying';
+      }
+    }
+    return Object.keys(hints).length ? hints : null;
+  }
+
   async run(def, args, exec) {
     const config = this.getConfig();
     const owner = ownerOf(exec);
@@ -109,123 +198,56 @@ export class Pipeline {
 
     let warning = null;
     if (pageId && def.leased !== false) {
-      try {
-        warning = this.leases.check(pageId, owner);
-      } catch (error) {
-        throw error;
-      }
+      warning = this.leases.check(pageId, owner);
     }
 
-    const request = {
-      tool: def.name,
-      args,
-      page: this.#pageInfo(pageId),
-      agent: { id: owner, kind: exec?.agent?.session?.header?.origin === 'subagent' ? 'subagent' : 'root' },
-      budget: { maxMs: 5000 },
-      recent: this.#recentOf(owner),
-    };
-    const decision = await this.judge.decide(request, exec?.signal);
-    let finalArgs = args;
-    if (decision.decision === 'rewrite' && decision.args) {
-      finalArgs = { ...args, ...decision.args };
-      this.#stats.rewritten += 1;
+    const denial = await guard(this.judge, { tool: def.name, args, page: before, signal: exec?.signal });
+    if (denial?.denied) {
+      this.#stats.denied += 1;
+      this.#record(owner, { tool: def.name, ok: false, ms: Date.now() - started, denied: true });
+      this.#traceOf({
+        ts: Date.now(), tool: def.name, owner, pageId,
+        ms: Date.now() - started, ok: false, denied: denial.reason,
+      });
+      throw new Error(`refused by the safety check (${denial.reason}); `
+        + 'restate the intent on the call if this operation is intended');
     }
+    if (denial) this.#stats.guarded += 1;
 
     let value;
-    if (decision.decision === 'skip') {
-      const key = `${def.name}:${pageId || ''}:${stableJson(finalArgs)}`;
-      const cached = this.#cache.get(key);
-      if (cached && Date.now() - cached.at <= CACHE_TTL_MS) {
-        value = cached.value;
-        this.#stats.skipped += 1;
-        this.#record(owner, { tool: def.name, ok: true, ms: Date.now() - started, cached: true });
-        this.#traceOf({
-          ts: Date.now(), tool: def.name, owner, pageId, decision: 'skip',
-          judgeMs: decision.ms ?? 0, ms: Date.now() - started, ok: true, cached: true,
-        });
-        return value;
-      }
-      this.logger?.debug?.(`[browser-bidi] judge skip without cache for ${def.name}; executing`);
-    }
-
     try {
       value = await def.run({
         browser: this.browser, config, exec, owner, leases: this.leases,
-        gate: this.gate, stats: () => this.stats(),
-      }, finalArgs);
+        gate: this.gate, judge: this.judge, stats: () => this.stats(),
+      }, args);
     } catch (error) {
       this.#stats.failed += 1;
+      let suffix = '';
+      try {
+        suffix = describeNotes(await this.#observe({
+          def, pageId, diffPage, beforeSignature, canDiff, before, started, value: null,
+        }));
+      } catch { /* the page may be gone; the original error still matters */ }
+      const message = String(error?.message || error);
       this.#record(owner, { tool: def.name, ok: false, ms: Date.now() - started });
       this.#traceOf({
         ts: Date.now(), tool: def.name, owner, pageId,
-        decision: decision.decision, judgeMs: decision.ms ?? 0,
-        ms: Date.now() - started, ok: false, error: String(error.message || error),
+        ms: Date.now() - started, ok: false, error: message,
       });
-      throw error;
+      throw suffix ? new Error(`${message}\n${suffix}`) : error;
     }
 
-    if (def.cacheable) {
-      const key = `${def.name}:${pageId || ''}:${stableJson(finalArgs)}`;
-      this.#cache.set(key, { value, at: Date.now() });
-      if (this.#cache.size > 100) this.#cache.delete(this.#cache.keys().next().value);
-    }
+    const notes = await this.#observe({ def, pageId, diffPage, beforeSignature, canDiff, before, started, value });
     let output = warning ? { ...value, warnings: [...(value?.warnings || []), warning] } : value;
-    if (beforeSignature && canDiff) {
-      const afterSignature = await this.browser.pageSignature(diffPage);
-      const pageDiff = diffSignatures(beforeSignature, afterSignature);
-      if (pageDiff) output = { ...output, pageDiff };
-    }
-    // A redirect or a client-side title change is easy to miss when the tool
-    // result only carries page content; surface it next to that result.
-    const after = this.#pageInfo(pageId);
-    const reportsNavigation = Boolean(value?.navigation?.navigated)
-      || value?.stopped?.reason === 'navigation'
-      || ['bidi_navigate', 'bidi_reload', 'bidi_open_page', 'web_open', 'web_follow'].includes(def.name);
-    if (!reportsNavigation && pageId && before && after && before.url && after.url
-      && (before.url !== after.url || (before.title && after.title && before.title !== after.title))) {
-      output = {
-        ...output,
-        pageChanged: {
-          from: { url: before.url, title: before.title },
-          to: { url: after.url, title: after.title },
-        },
-      };
-    }
-    // Non-navigation changes are easy to miss between calls: a new tab, a
-    // blocking dialog or a download. Attach a compact notice to the result.
-    // Navigation itself is already covered by pageChanged and the click/act
-    // results, so it is not repeated here.
-    if (pageId && !['bidi_events', 'bidi_download', 'web_act'].includes(def.name)) {
-      const events = typeof this.browser.activity === 'function'
-        ? this.browser.activity({ since: started, limit: 50 }).events
-        : [];
-      const changes = [];
-      for (const event of events) {
-        if (event.kind === 'dialog') {
-          if (output?.navigation?.dialog) continue;
-          changes.push({
-            kind: 'dialog', pageId: event.pageId, type: event.type,
-            text: String(event.text || '').slice(0, 200),
-          });
-        } else if (event.kind === 'pageCreated') {
-          if (output?.navigation?.newPageId === event.pageId) continue;
-          changes.push({ kind: 'pageCreated', pageId: event.pageId, url: event.url });
-        } else if (event.kind === 'pageDestroyed') {
-          changes.push({ kind: 'pageDestroyed', pageId: event.pageId });
-        } else if (event.kind === 'downloadStarted' || event.kind === 'downloadFinished') {
-          changes.push({
-            kind: 'download',
-            status: event.kind === 'downloadFinished' ? (event.status || 'finished') : 'started',
-            pageId: event.pageId, text: String(event.text || '').slice(0, 160), url: event.url,
-          });
-        }
-      }
-      if (changes.length) output = { ...output, changes: changes.slice(0, 10) };
-    }
+    if (notes.pageDiff) output = { ...output, pageDiff: notes.pageDiff };
+    if (notes.pageChanged) output = { ...output, pageChanged: notes.pageChanged };
+    if (notes.changes.length) output = { ...output, changes: notes.changes };
+    const hints = await this.#hints({ def, args, value, diffPage, notes, owner, signal: exec?.signal });
+    if (hints) output = { ...output, ...hints };
+
     this.#record(owner, { tool: def.name, ok: true, ms: Date.now() - started });
     this.#traceOf({
-      ts: Date.now(), tool: def.name, owner, pageId,
-      decision: decision.decision, judgeMs: decision.ms ?? 0, ms: Date.now() - started, ok: true,
+      ts: Date.now(), tool: def.name, owner, pageId, ms: Date.now() - started, ok: true,
     });
     return output;
   }

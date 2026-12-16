@@ -10,6 +10,9 @@ const objectOutput = {
 
 const pageId = { type: 'string', description: 'Page id from bidi_list_pages. Omit to use the last page the model touched.' };
 
+/** Stated reason for an operation the optional safety check may veto. */
+const intent = { type: 'string', description: 'Why this operation is needed; the optional safety check reads it.' };
+
 /** Build one standard tool definition. */
 function tool(name, description, parameters, run, extra = {}) {
   return {
@@ -17,7 +20,6 @@ function tool(name, description, parameters, run, extra = {}) {
     output: objectOutput,
     isConcurrencySafe: () => Boolean(extra.concurrent),
     leased: extra.leased !== false,
-    cacheable: Boolean(extra.cacheable),
     run,
   };
 }
@@ -86,7 +88,7 @@ export function standardTools() {
       }, required: ['pageId'],
     }, async ({ browser, config }, args) => browser.snapshot({
       pageId: args.pageId, maxLines: args.maxLines || config.maxSnapshotLines, scope: args.scope,
-    }), { concurrent: true, cacheable: true }),
+    }), { concurrent: true }),
 
     tool('bidi_text', 'Read the page body text, capped. includeHidden also returns collapsed/display:none content (cloned DOM read), which innerText skips.', {
       type: 'object', properties: {
@@ -96,7 +98,7 @@ export function standardTools() {
     }, async ({ browser, config }, args) => browser.text({
       pageId: args.pageId, maxChars: args.maxChars || config.maxTextChars,
       includeHidden: Boolean(args.includeHidden),
-    }), { concurrent: true, cacheable: true }),
+    }), { concurrent: true }),
 
     tool('bidi_find', 'Find elements across the DOM by text, role and/or CSS selector; returns refs with bounding boxes. Covers clickable divs and controls that a snapshot may omit.', {
       type: 'object', properties: {
@@ -107,7 +109,7 @@ export function standardTools() {
         selector: { type: 'string', description: 'CSS selector; combined docs include same-origin frames.' },
         limit: { type: 'number' },
       }, required: ['pageId'],
-    }, async ({ browser }, args) => browser.find(args), { concurrent: true, cacheable: true }),
+    }, async ({ browser }, args) => browser.find(args), { concurrent: true }),
 
     tool('bidi_click', 'Click by ref, CSS selector, visible text, or viewport coordinates with real pointer events (mouse or touch). Re-rendered (stale) refs are re-found automatically; a resulting navigation or new tab is reported as `navigation`.', {
       type: 'object', properties: {
@@ -168,7 +170,7 @@ export function standardTools() {
 
     tool('bidi_eval_script', 'Evaluate JavaScript in the page realm. Promises are awaited by default; thrown errors and their stack are returned instead of null.', {
       type: 'object', properties: {
-        pageId, expression: { type: 'string' }, awaitPromise: { type: 'boolean' },
+        pageId, expression: { type: 'string' }, awaitPromise: { type: 'boolean' }, intent,
       }, required: ['pageId', 'expression'],
     }, async ({ browser }, args) => browser.evaluate({ ...args, awaitPromise: args.awaitPromise !== false })),
 
@@ -214,6 +216,7 @@ export function standardTools() {
         name: { type: 'string' }, value: { type: 'string' }, domain: { type: 'string' },
         path: { type: 'string' }, httpOnly: { type: 'boolean' }, secure: { type: 'boolean' },
         sameSite: { type: 'string', enum: ['lax', 'strict', 'none'] },
+        intent,
       }, required: ['pageId'],
     }, async ({ browser }, args) => browser.cookies({
       pageId: args.pageId, action: args.action || 'list',
@@ -225,14 +228,14 @@ export function standardTools() {
 
     tool('bidi_network', 'List captured network requests, optionally by URL substring.', {
       type: 'object', properties: { pageId, urlContains: { type: 'string' }, limit: { type: 'number' } },
-    }, async ({ browser }, args) => browser.networkRequests(args), { leased: false, concurrent: true, cacheable: true }),
+    }, async ({ browser }, args) => browser.networkRequests(args), { leased: false, concurrent: true }),
 
     tool('bidi_console', 'List captured console messages, optionally by level.', {
       type: 'object', properties: { level: { type: 'string' }, limit: { type: 'number' } },
-    }, async ({ browser }, args) => browser.consoleMessages(args), { leased: false, concurrent: true, cacheable: true }),
+    }, async ({ browser }, args) => browser.consoleMessages(args), { leased: false, concurrent: true }),
 
     tool('bidi_dialog', 'Accept or dismiss the current dialog.', {
-      type: 'object', properties: { pageId, accept: { type: 'boolean' }, text: { type: 'string' } },
+      type: 'object', properties: { pageId, accept: { type: 'boolean' }, text: { type: 'string' }, intent },
       required: ['pageId'],
     }, async ({ browser }, args) => browser.dialog({
       pageId: args.pageId, accept: args.accept !== false, text: args.text || '',
@@ -253,6 +256,7 @@ export function standardTools() {
           type: 'array', items: { type: 'string' },
           description: 'Local file paths. Relative paths resolve against the session working directory.',
         },
+        intent,
       }, required: ['pageId', 'files'],
     }, async ({ browser, gate, exec }, args) => {
       const sources = await gate.assertUploadFiles(args.files, exec);
@@ -270,6 +274,7 @@ export function standardTools() {
         timeoutMs: { type: 'number', description: 'wait timeout, default 30000.' },
         since: { type: 'number', description: 'wait: epoch ms; only downloads that end after it count.' },
         limit: { type: 'number', description: 'list: maximum entries, default 20.' },
+        intent,
       }, required: ['action'],
     }, async ({ browser, gate, exec, config }, args) => {
       if (args.action === 'list') return browser.downloads({ limit: args.limit });
@@ -279,8 +284,7 @@ export function standardTools() {
         });
       }
       if (args.action === 'allow') {
-        const cwd = String(exec?.agent?.session?.header?.cwd || process.cwd());
-        const folder = args.path ? path.resolve(cwd, String(args.path)) : config.downloadPath;
+        const folder = args.path ? path.resolve(gate.cwdFor(exec), String(args.path)) : config.downloadPath;
         const checked = await gate.assertWritableDir(folder, exec);
         const state = await browser.setDownloadBehavior({ action: 'allow', path: checked.path });
         return { ...state, path: checked.path, sandbox: checked.mode };
@@ -319,7 +323,7 @@ export function standardTools() {
         clear: { type: 'boolean', description: 'Clear the activity buffer instead of listing it.' },
       },
     }, async ({ browser }, args) => (args.clear ? browser.clearActivity() : browser.activity(args)), {
-      leased: false, concurrent: true, cacheable: true,
+      leased: false, concurrent: true,
     }),
 
     tool('bidi_lease', 'Claim, release or list page leases for multi-agent coordination.', {

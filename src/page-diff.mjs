@@ -13,5 +13,8 @@ export function diffSignatures(before, after) {
   const added = (after.dialogs || []).filter((item) => !(before.dialogs || []).includes(item));
   const removed = (before.dialogs || []).filter((item) => !(after.dialogs || []).includes(item));
   if (added.length || removed.length) delta.dialogs = { added, removed };
+  if (before.hash !== after.hash) {
+    delta.content = { from: before.excerpt || '', to: after.excerpt || '' };
+  }
   return Object.keys(delta).length ? delta : null;
 }

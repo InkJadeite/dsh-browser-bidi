@@ -23,9 +23,9 @@ export { Config };
 export function apply(ctx, config) {
   const getConfig = () => readConfig(config);
   const logger = ctx.logger;
-  const browser = new BrowserManager({ getConfig, logger });
-  const leases = new LeaseStore({ getConfig });
   const judge = createJudge({ getConfig, logger });
+  const browser = new BrowserManager({ getConfig, logger, judge });
+  const leases = new LeaseStore({ getConfig });
   const gate = new FileGate({ ctx, logger });
   const pipeline = new Pipeline({ getConfig, judge, browser, leases, gate, logger });
   const live = new LiveController({ browser, getConfig, logger });

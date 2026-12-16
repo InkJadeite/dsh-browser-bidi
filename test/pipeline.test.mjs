@@ -1,103 +1,50 @@
-// Unit tests for the middleware: judge decisions, cache skip, rewrite,
-// fail-open, lease enforcement. Tools are called as `run(ctx, args)`.
+// Unit tests for the middleware: page default, leases, the deny-only guard and
+// change notices on both outcomes. Tools are called as `run(ctx, args)`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { LeaseStore } from '../src/leases.mjs';
-import { createJudge } from '../src/judge.mjs';
 import { Pipeline, ownerOf } from '../src/pipeline.mjs';
 
-const baseConfig = {
-  leaseMode: 'warn', leaseTtlMs: 60000, toolsProfile: 'core',
-  judgeType: 'none', judgeUrl: '', judgeTimeoutMs: 300, traceFile: '',
-};
+const baseConfig = { leaseMode: 'warn', leaseTtlMs: 60000, toolsProfile: 'core', traceFile: '' };
 
-function makePipeline(config, { browser, leases } = {}) {
+/** A judge that is off: no flow may change anything. */
+const offJudge = { enabled: () => false, minConfidence: () => 0.8, ask: async () => null };
+
+/** A judge that answers whatever the test tells it to. */
+function stubJudge(answers) {
+  const asked = [];
+  return {
+    asked,
+    enabled: () => true,
+    minConfidence: () => 0.8,
+    ask: async ({ questions }) => {
+      asked.push(Object.keys(questions));
+      return { answers, ms: 1, model: 'stub' };
+    },
+  };
+}
+
+function makePipeline(config, { browser, leases, judge } = {}) {
   const leaseStore = leases || new LeaseStore({ getConfig: () => config });
-  const judge = createJudge({ getConfig: () => config, logger: { warn() {}, debug() {} } });
   return new Pipeline({
     getConfig: () => config,
-    judge,
+    judge: judge || offJudge,
     browser: browser || { listPages: () => ({ pages: [] }) },
     leases: leaseStore,
     logger: { warn() {}, debug() {} },
   });
 }
 
-async function startJudge(handler) {
-  const server = createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
-      const answer = handler(JSON.parse(body || '{}'));
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(answer));
-    });
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() };
-}
-
 const execFor = (id) => ({ agent: { session: { id } }, signal: new AbortController().signal });
 
-test('judge=none executes normally', async () => {
+test('a call runs and returns the tool result', async () => {
   const pipeline = makePipeline(baseConfig);
   let calls = 0;
-  const def = { name: 'bidi_text', leased: false, cacheable: true, run: async () => ({ text: `call-${++calls}` }) };
+  const def = { name: 'bidi_text', leased: false, run: async () => ({ text: `call-${++calls}` }) };
   const result = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
   assert.equal(calls, 1);
   assert.equal(result.text, 'call-1');
   assert.equal(ownerOf(execFor('a')), 'a');
-});
-
-test('judge skip serves the cached read result', async (t) => {
-  const judge = await startJudge(() => ({ decision: 'skip' }));
-  t.after(() => judge.close());
-  const config = { ...baseConfig, judgeType: 'http', judgeUrl: judge.url };
-  const pipeline = makePipeline(config);
-  let calls = 0;
-  const def = { name: 'bidi_text', leased: false, cacheable: true, run: async () => ({ text: `call-${++calls}` }) };
-  const first = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
-  const second = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
-  assert.equal(calls, 1);
-  assert.deepEqual(second, first);
-  assert.equal(pipeline.stats().skipped, 1);
-});
-
-test('judge skip without a fresh cache still executes', async (t) => {
-  const judge = await startJudge(() => ({ decision: 'skip' }));
-  t.after(() => judge.close());
-  const config = { ...baseConfig, judgeType: 'http', judgeUrl: judge.url };
-  const pipeline = makePipeline(config);
-  let calls = 0;
-  const def = { name: 'bidi_snapshot', leased: false, cacheable: false, run: async () => ({ lines: [`call-${++calls}`] }) };
-  const result = await pipeline.run(def, { pageId: 'p2' }, execFor('a'));
-  assert.equal(calls, 1);
-  assert.deepEqual(result.lines, ['call-1']);
-});
-
-test('judge rewrite merges args for whitelisted tools', async (t) => {
-  const judge = await startJudge(() => ({ decision: 'rewrite', args: { uid: 'e2' } }));
-  t.after(() => judge.close());
-  const config = { ...baseConfig, judgeType: 'http', judgeUrl: judge.url };
-  const pipeline = makePipeline(config);
-  let seen = null;
-  const def = { name: 'bidi_click', leased: false, run: async (ctx, args) => { seen = args; return { clicked: true }; } };
-  await pipeline.run(def, { pageId: 'p3', uid: 'e1' }, execFor('a'));
-  assert.equal(seen.uid, 'e2');
-  assert.equal(pipeline.stats().rewritten, 1);
-});
-
-test('judge failures fail open to execute', async (t) => {
-  const judge = await startJudge(() => ({ decision: 'rewrite', args: null }));
-  t.after(() => judge.close());
-  const config = { ...baseConfig, judgeType: 'http', judgeUrl: judge.url };
-  const pipeline = makePipeline(config);
-  let calls = 0;
-  const def = { name: 'bidi_click', leased: false, run: async () => ({ clicked: true, call: ++calls }) };
-  const result = await pipeline.run(def, { pageId: 'p4', uid: 'e1' }, execFor('a'));
-  assert.equal(calls, 1);
-  assert.equal(result.clicked, true);
 });
 
 test('lease enforce blocks another owner', async () => {
@@ -254,4 +201,78 @@ test('an action returns a flat dialog delta for the model', async () => {
   };
   const result = await pipeline.run(def, {}, execFor('a'));
   assert.deepEqual(result.pageDiff.dialogs, { added: ['预览版说明'], removed: [] });
+});
+
+test('a failed call still reports what the page did', async () => {
+  let page = { id: 'p1', url: 'https://example.test/a', title: 'A' };
+  const browser = {
+    listPages: () => ({ pages: [page], count: 1 }),
+    lastPageId: 'p1',
+    pageSignature: async () => ({ url: page.url, title: page.title, dialogs: [] }),
+  };
+  const pipeline = makePipeline(baseConfig, { browser });
+  const def = {
+    name: 'bidi_click',
+    leased: false,
+    run: async () => {
+      page = { id: 'p1', url: 'https://example.test/b', title: 'B' };
+      throw new Error('click timed out');
+    },
+  };
+  await assert.rejects(
+    () => pipeline.run(def, { pageId: 'p1' }, execFor('a')),
+    /click timed out[\s\S]*page moved to https:\/\/example\.test\/b/,
+  );
+});
+
+test('the guard refuses a sensitive call the decision model rejects', async () => {
+  const judge = stubJudge({ in_scope: { type: 'noul', noul: 0.04 } });
+  const pipeline = makePipeline(baseConfig, { judge });
+  const def = { name: 'bidi_upload', leased: false, run: async () => ({ uploaded: 1 }) };
+  await assert.rejects(
+    () => pipeline.run(def, { pageId: 'p1', files: ['/etc/passwd'] }, execFor('a')),
+    /refused by the safety check/,
+  );
+  assert.deepEqual(judge.asked[0], ['in_scope']);
+  assert.equal(pipeline.stats().denied, 1);
+});
+
+test('an undecided guard answer lets the call through', async () => {
+  const judge = stubJudge({ in_scope: { type: 'noul', noul: 0.5 } });
+  const pipeline = makePipeline(baseConfig, { judge });
+  const def = { name: 'bidi_upload', leased: false, run: async () => ({ uploaded: 1 }) };
+  const result = await pipeline.run(def, { pageId: 'p1', files: ['notes.txt'] }, execFor('a'));
+  assert.equal(result.uploaded, 1);
+});
+
+test('an ordinary read never reaches the guard', async () => {
+  const judge = stubJudge({ in_scope: { type: 'noul', noul: 0.01 } });
+  const pipeline = makePipeline(baseConfig, { judge });
+  const def = { name: 'bidi_text', leased: false, run: async () => ({ text: 'ok' }) };
+  const result = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
+  assert.equal(result.text, 'ok');
+  assert.equal(judge.asked.length, 0);
+});
+
+test('a modal on screen gets a verification verdict, a clean page does not', async () => {
+  const judge = stubJudge({
+    blocked: { type: 'noul', noul: 0.93 },
+    kind: { type: 'choice', choice: 'slider', confidence: 0.9, probabilities: { slider: 0.9, none: 0.1 } },
+  });
+  const browser = {
+    listPages: () => ({ pages: [{ id: 'p1', url: 'https://example.test/', title: 'Example' }] }),
+    lastPageId: 'p1',
+    pageSignature: async () => ({ url: 'https://example.test/', title: 'Example', dialogs: ['请完成验证'] }),
+    state: async () => ({ readyState: 'complete', dialogs: [{ name: '请完成验证' }], overlays: [], loading: [] }),
+  };
+  const pipeline = makePipeline(baseConfig, { browser, judge });
+  const def = { name: 'bidi_click', leased: false, run: async () => ({ clicked: true }) };
+  const result = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
+  assert.equal(result.captcha.detected, true);
+  assert.equal(result.captcha.kind, 'slider');
+
+  const quiet = { ...browser, pageSignature: async () => ({ url: 'https://example.test/', title: 'Example', dialogs: [] }) };
+  const clean = makePipeline(baseConfig, { browser: quiet, judge });
+  const plain = await clean.run(def, { pageId: 'p1' }, execFor('a'));
+  assert.equal(plain.captcha, undefined);
 });

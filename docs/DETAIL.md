@@ -22,6 +22,7 @@
 | `web_read` | 标题、URL、正文（可含折叠内容），可选链接摘要 |
 | `web_find` | 按文本/role/选择器找 ref |
 | `web_capture` | 截图并落盘 |
+| `web_fill_fields` | 把一组 `{key, value}` 匹配到页面字段并按文档顺序填入（需要决策模型，不提交） |
 
 这些 `web_*` 是可选封装：非 PTC 模式下能少几轮调用；PTC 模式可以直接在代码里
 串联 `bidi_*`，不必经过它们。
@@ -34,6 +35,8 @@
 2. `uid` 指向的节点被框架重渲染替换（`isConnected === false`）→ 按角色 + 名称在同一文档里重定位，保留原 uid；
 3. 页面里已经没有这个 uid（期间又做过快照）→ 宿主按缓存里同一 uid 的 CSS 路径/role+文本再找一次；
 4. `selector` + `index`，或 `text` + `role`（DOM 全量查找，包含同源 iframe 与 open shadow root）。
+
+第 3 步按描述符重试时如果命中多个候选，且决策模型开着，会先让它选一个；弃权就退回"第一个匹配"。`bidi_status` 的 `locate` 字段给出尝试次数、命中、重定位、重试、失败和模型参与次数。
 
 只给 uid 且跨文档时会返回 `document-changed` 并拒绝执行——导航后旧 ref 不会被误点成新页面的同号元素；同时给了 selector/text 时会跳过旧 uid、按新目标查找。每个文档有一个随机 token，uid 编号在同一文档内单调递增，不复用。
 
@@ -53,7 +56,11 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 - **弹窗**：`browsingContext.userPromptOpened` 进入活动缓冲，并作为 `changes: [{kind:"dialog", ...}]` 附在结果上；弹窗会阻塞页面，模型应调 `bidi_dialog`。`web_act` 遇到弹窗直接停止。
 - **下载**：开始/结束作为非阻断的 `changes: [{kind:"download", status, text, url}]` 附在结果上，`web_act` 的 `downloads` 也会累积；需要等落盘用 `bidi_download action=wait`。
 
-内容变化但如果 URL/title 不变（纯 SPA 重渲染）不会自动阻断，也不在 `changes` 里；用 `bidi_watch`、`bidi_state` 或 `bidi_text` 观察。
+内容变化但如果 URL/title 不变（纯 SPA 重渲染）不会自动阻断，也不在 `changes` 里；动作类工具的 `pageDiff.content` 会给出前后各 120 字的正文摘录，更细的观察用 `bidi_watch`、`bidi_state` 或 `bidi_text`。
+
+**失败也回执**：工具报错时同样会读一次变化并接在错误信息后面（`[the page changed during this call] …`）。点完页面跳走了但点击超时报错，模型只看得到错误、看不到页面已经变了，就会拿失效的 uid 重试。
+
+`bidi_fill` 填完会回读字段实际持有的值，返回 `value` 和 `valueMatches`。掩码输入会改写文本、受控组件会回滚、只读域会忽略按键——这三种以前都静默通过。
 
 ## 页面文本与截图
 
@@ -88,7 +95,7 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 插件在右侧栏注册一个「浏览器」页：装了 `dsh-better-sidebar` 时走它的
 `registerTab`，否则走官方 `sidebarRightTabs` 的原生类型；两条路共用同一个面板。
 
-Host 侧新增三条路由，和设置页路由一样由 `connection` 鉴权：
+Host 侧新增三条路由。鉴权由平台自己的 `webServer.register` 默认把关（DSH 0.2.2-rc.2 起注册即需登录，`connection` 的 `requestRejection` 已不存在）；插件只在 `inject` 里要求 `connection` 服务在场：
 
 | 路由 | 作用 |
 | --- | --- |
@@ -107,8 +114,9 @@ Host 侧新增三条路由，和设置页路由一样由 `connection` 鉴权：
 引用 chip 插进当前会话输入框；chip 标签带页面标题和元素名，发送时由注册的
 codec 展开成“页面 + 元素 + 选择器”的纯文本。没有会话输入框时退回剪贴板。
 
-**页面变化摘要**：动作前后各取一次 URL/标题/可见 dialog 标签，返回
-`pageDiff`，例如 `{title:{from,to}, dialogs:{added:["预览版说明"]}}`。
+**页面变化摘要**：动作前后各取一次 URL/标题/可见 dialog 标签/正文哈希，返回
+`pageDiff`，例如 `{title:{from,to}, dialogs:{added:["预览版说明"]}}`；正文变了但
+URL 没变时给 `content:{from,to}`（前后各 120 字摘录）。
 它故意只给原始字符串和扁平数组，不转 Markdown、不展开节点树；需要结构时
 继续用 `bidi_state` / `bidi_snapshot`。
 
@@ -120,7 +128,27 @@ codec 展开成“页面 + 元素 + 选择器”的纯文本。没有会话输�
 
 ## 中间层
 
-每次工具调用都经过 `src/pipeline.mjs`：租约检查 → 分发 → 缓存/轨迹。被标记为可缓存的只读结果在 5 秒内可复用；轨迹默认只记工具名、页、耗时，不记原始参数，设置 `traceFile` 后以 JSONL 追加。
+每次工具调用都经过 `src/pipeline.mjs`：补默认页 → 租约检查 → 守门（可选，只能否决）→ 分发 → 变化回执（成功和失败都算）→ 轨迹。轨迹默认只记工具名、页、耗时，不记原始参数，设置 `traceFile` 后以 JSONL 追加。
+
+### 决策模型（System One）
+
+`judgeType: systemone` 时，中间层向一个 System One 端点发 `state` + 类型化 `questions`（`noul` 是非 / `choice` 单选 / `score` 等级），读回概率。**决策模型不生成文本**：要写什么字、怎么措辞，仍然由主模型决定。所有问题写在 `src/decisions.mjs` 里，不在运行时拼装。
+
+默认 `judgeType: none`，此时插件行为与没有这一层时完全一致。打开后只有三处会改变结果（守门、重定位、剪枝），其余只是往结果里加信息：
+
+| 用途 | 位置 | 效果 |
+| --- | --- | --- |
+| 敏感操作守门 | 分发前 | 上传、执行脚本、写 cookie、接受弹窗、允许下载、含 upload/eval 的 `web_act`；只在模型**明确判否**时拒绝，弃权一律放行。给这些工具传 `intent` 会额外问一句"是否服务于该意图" |
+| 目标重定位 | `locate` 的恢复路径 | uid 失效、按描述符重试时出现多个候选，才让模型选一个；`document-changed` 永远不重定位 |
+| 人机验证识别 | 动作之后 | 页面确实有弹层时才问，区分"验证真的挡住页面"和"验证组件只是常驻在 DOM 里"。只报告，不尝试绕过 |
+| 批量验收 | `web_act` 之后 | `steps` + 变化回执 + `goal`，给出页面所处阶段和是否达成目标。不自动重试 |
+| 打转提示 | 同一工具连续三次之后 | 只在结果里加一行提示 |
+| 候选剪枝 | `web_find` 传 `goal` 时 | 只丢掉模型**明确认为无关**的候选；会丢光就整条不剪 |
+| 字段匹配 | `web_fill_fields` | 把模型给的值匹配到页面字段，然后按文档顺序填入；不提交 |
+
+弃权规则统一：`noul` 落在 0.5 附近视为不确定（不是"中等"）；`choice` 的首选项是弃权项、置信度不足、或前两名差距过小，都算弃权。任何超时、非 200、形状不对都回退到默认路径，并在日志里记一行。
+
+`web_fill_fields` 需要这一层开着才能用；关掉时会明确报错，让你改用 `web_act` 显式定位。
 
 ## 配置
 
@@ -128,7 +156,7 @@ codec 展开成“页面 + 元素 + 选择器”的纯文本。没有会话输�
 
 ## 配置页里的浏览器按钮
 
-配置页顶部有一个「浏览器」区块，读的是插件自己的 Host 路由（`/dsh-browser-bidi/status|launch|install|install-status`，由 `connection` 服务鉴权，只对已登录的 DSH 页面开放）：
+配置页顶部有一个「浏览器」区块，读的是插件自己的 Host 路由（`/dsh-browser-bidi/status|launch|install|install-status`，鉴权由平台的 `webServer.register` 默认把关，只对已登录的 DSH 页面开放）：
 
 - **执行时默认模式**：`无头（后台）` / `有头（可见）`，写的就是 `headless` 字段，下一次启动生效。
 - **自动启动**：`autoLaunch` 打开时，任意需要浏览器的工具调用都会先拉起 Firefox（按 `headless` 决定有没有窗口）；关掉时普通工具会明确提示端口未开，而 `bidi_launch` 仍然可以直接启动，不受开关影响。
@@ -152,6 +180,12 @@ codec 展开成“页面 + 元素 + 选择器”的纯文本。没有会话输�
 | `allowCookieWrite` | true | 允许写 cookie |
 | `downloadPath` | `~/.dsh/browser-bidi-output/downloads` | 下载目录；写入前受沙箱约束 |
 | `allowDownloads` | true | 是否允许浏览器保存下载 |
+| `judgeType` | `none` | `none` / `systemone`；后者才启用决策模型 |
+| `judgeUrl` | `https://api.siliconflow.cn/v1/systemone` | System One 端点；任何同方言的提供方都可以（TypeSafe、Clef、自部署） |
+| `judgeModel` | `SemIf` | 端点上的模型名 |
+| `judgeApiKeyEnv` | `SILICONFLOW_API_KEY` | 持有 bearer key 的环境变量名；留空则不带 `Authorization` 头 |
+| `judgeTimeoutMs` | 800 | 单次决策超时，超时按弃权处理 |
+| `judgeMinConfidence` | 0.8 | 低于它的答案一律弃权 |
 | `traceFile` | 空 | JSONL 轨迹路径 |
 | `installerUrl` | 空 | 安装包镜像地址；留空用 Mozilla 官方地址 |
 
@@ -168,6 +202,10 @@ codec 展开成“页面 + 元素 + 选择器”的纯文本。没有会话输�
 - **沙箱不是内核边界**：门禁按调用会话的策略检查路径，与内置文件工具一致；它不隔离浏览器进程本身的文件访问。
 - **登录态**：默认 profile 是全新的，不共享日常浏览器 cookie；要共用登录态，可把 `profilePath` 指向已登录的 profile，但前提是那个 profile 没有被另一个 Firefox 占用。
 - **有头窗口的物理输入**：有头模式下，真实鼠标在主窗口里的移动会改变页面 hover，可能覆盖模型刚做的 `bidi_hover`；侧栏只保证自己不转发 hover，不能屏蔽主窗口。需要模型独占指针时用无窗口实例。
+- **决策模型看不到像素**：它只读文本化的 state。纯图片验证码、视觉谜题这类 DOM 里没有线索的验证判不出来，得截图交回主模型。
+- **决策模型不是规划器**：它做分类和打分，不做长链推理。`web_fill_fields` 只匹配字段，不排填写顺序（按文档顺序），也不提交。
+- **决策端点是 Alpha**：硅基流动的 `/v1/systemone` 仍在测试阶段，可能调整或停用、以后可能计费。抽象成 provider 就是为了换端点；`judgeType` 默认 `none`，不开就不受影响。
+- **置信度是模型自评**：不是保证。`judgeMinConfidence` 只是门槛，上线前应该用你自己的页面量一下弃权率和错判率。
 
 ## 安装
 
