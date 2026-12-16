@@ -1,62 +1,65 @@
-// judge.mjs — the pluggable judgment hook inside the tool middleware.
-// `none` is the default and changes nothing; `http` posts one compact request
-// to a local model endpoint and accepts execute / skip / rewrite. Any failure
-// or timeout falls back to execute (fail-open) and is recorded for tracing.
-const READ_TOOLS = new Set([
-  'bidi_list_pages', 'bidi_status', 'bidi_snapshot', 'bidi_text', 'bidi_find',
-  'bidi_network', 'bidi_console', 'bidi_events',
-]);
-const REWRITE_TOOLS = new Set([
-  'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_scroll', 'bidi_navigate',
-  'web_act', 'web_open',
-]);
+// judge.mjs — the System One decision client.
+//
+// One POST {model, state, questions} → {model, answers, usage}. The plugin never
+// lets a decision model generate text: callers send typed questions (noul /
+// choice / score) and read probabilities back. Any failure, timeout or malformed
+// answer returns null, and the caller keeps the path it would have taken without
+// a judge. Nothing here can make the plugin act more than it would have.
+const MAX_QUESTIONS = 32;
 
-export const JUDGE_READ_TOOLS = READ_TOOLS;
-export const JUDGE_REWRITE_TOOLS = REWRITE_TOOLS;
-
-/** Create the configured judge. */
+/** Create the configured System One client. */
 export function createJudge({ getConfig, logger }) {
   return {
     kind: () => getConfig().judgeType,
-    async decide(request, signal) {
+
+    enabled() {
       const config = getConfig();
-      if (config.judgeType !== 'http' || !config.judgeUrl) {
-        return { decision: 'execute', source: 'none' };
+      return config.judgeType === 'systemone' && Boolean(config.judgeUrl);
+    },
+
+    minConfidence() {
+      return getConfig().judgeMinConfidence;
+    },
+
+    /**
+     * Ask one batch of typed questions about a shared state.
+     * @returns {Promise<{answers: object, ms: number, model: string}|null>} null when the judge is off or unusable.
+     */
+    async ask({ state, questions, signal }) {
+      const config = getConfig();
+      if (config.judgeType !== 'systemone' || !config.judgeUrl) return null;
+      const names = Object.keys(questions || {});
+      if (names.length === 0) return null;
+      if (names.length > MAX_QUESTIONS) {
+        logger?.warn?.(`[browser-bidi] judge skipped: ${names.length} questions exceed the ${MAX_QUESTIONS} per request limit`);
+        return null;
       }
+      const key = config.judgeApiKeyEnv ? process.env[config.judgeApiKeyEnv] : '';
       const started = Date.now();
       try {
         const response = await fetch(config.judgeUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(request),
+          headers: {
+            'Content-Type': 'application/json',
+            ...(key ? { Authorization: `Bearer ${key}` } : {}),
+          },
+          body: JSON.stringify({ model: config.judgeModel, state, questions }),
           signal: AbortSignal.any([AbortSignal.timeout(config.judgeTimeoutMs), signal].filter(Boolean)),
         });
-        if (!response.ok) throw new Error(`judge HTTP ${response.status}`);
-        const answer = await response.json();
-        const decision = String(answer?.decision || 'execute');
-        if (!['execute', 'skip', 'rewrite'].includes(decision)) {
-          throw new Error(`judge returned unknown decision "${decision}"`);
-        }
-        if (decision === 'rewrite') {
-          if (!REWRITE_TOOLS.has(request.tool)) throw new Error(`tool ${request.tool} is not rewritable`);
-          if (typeof answer.args !== 'object' || answer.args === null || Array.isArray(answer.args)) {
-            throw new Error('judge rewrite needs an args object');
-          }
-        }
-        if (decision === 'skip' && !READ_TOOLS.has(request.tool)) {
-          throw new Error(`only read tools may be skipped; ${request.tool} is not one`);
+        if (!response.ok) throw new Error(`systemone HTTP ${response.status}`);
+        const body = await response.json();
+        const answers = body?.answers;
+        if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+          throw new Error('systemone returned no answers');
         }
         return {
-          decision,
-          args: answer.args,
-          reason: answer.reason,
-          confidence: answer.confidence,
-          source: 'http',
+          answers,
           ms: Date.now() - started,
+          model: String(body?.model || config.judgeModel),
         };
       } catch (error) {
-        logger?.warn?.(`[browser-bidi] judge fell back to execute: ${error.message}`);
-        return { decision: 'execute', source: 'fallback', error: error.message, ms: Date.now() - started };
+        logger?.warn?.(`[browser-bidi] judge unavailable, keeping the default path: ${error.message}`);
+        return null;
       }
     },
   };

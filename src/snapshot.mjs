@@ -781,7 +781,11 @@ export function stateExpression() {
   })()`;
 }
 
-/** Compact change signature: URL, title and visible dialog labels only. */
+/**
+ * Compact change signature: URL, title, visible dialog labels and a rolling
+ * hash over the rendered text with a short excerpt. The hash is what makes a
+ * re-render that keeps the URL visible; the excerpt is what the model reads.
+ */
 export function signatureExpression() {
   return `(() => {
     ${PAGE_HELPERS}
@@ -793,7 +797,30 @@ export function signatureExpression() {
       const label = __name(el) || __joinText(el).slice(0, 120);
       if (label && dialogs.indexOf(label) === -1) dialogs.push(label);
     }
-    return JSON.stringify({ url: location.href, title: document.title, dialogs });
+    const text = document.body ? (document.body.innerText || '') : '';
+    const full = text.slice(0, 200000);
+    let hash = 5381;
+    for (let i = 0; i < full.length; i += 1) hash = ((hash << 5) + hash + full.charCodeAt(i)) | 0;
+    return JSON.stringify({
+      url: location.href, title: document.title, dialogs,
+      length: text.length,
+      hash: 'h' + (hash >>> 0).toString(16),
+      excerpt: text.replace(/\\s+/g, ' ').trim().slice(0, 120),
+    });
+  })()`;
+}
+
+/** What one ref actually holds, for the read-back after a fill. */
+export function valueExpression(uid) {
+  return `(() => {
+    ${PAGE_HELPERS}
+    const store = __store();
+    const el = store.els.get(${JSON.stringify(String(uid))}) || null;
+    if (!el || !el.isConnected) return JSON.stringify({ ok: false });
+    const value = el.value === undefined || el.value === null
+      ? (el.isContentEditable ? (el.innerText || el.textContent || '') : (el.textContent || ''))
+      : String(el.value);
+    return JSON.stringify({ ok: true, value });
   })()`;
 }
 

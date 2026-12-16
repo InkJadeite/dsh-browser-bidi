@@ -62,7 +62,7 @@ export class FileGate {
    * DSH <= 0.2.2 exposed it as `exec.agent.session`; from 0.2.3 the Agent
    * carries only its id and the store serves the Session through `ctx.sessions`.
    */
-  #sessionFor(exec) {
+  sessionFor(exec) {
     const direct = exec?.agent?.session;
     if (direct) return direct;
     const id = exec?.agent?.id;
@@ -75,12 +75,18 @@ export class FileGate {
     }
   }
 
+  /** The calling session's working directory, for relative upload and download paths. */
+  cwdFor(exec) {
+    const session = this.sessionFor(exec);
+    return String(session?.header?.cwd || session?.cwd || process.cwd());
+  }
+
   /** The calling session's standing policy, or null when no policy service is mounted. */
   policyFor(exec) {
     const { policy } = this.#services();
     if (typeof policy?.resolve !== 'function') return null;
     try {
-      const session = this.#sessionFor(exec);
+      const session = this.sessionFor(exec);
       return session ? policy.resolve({ session }) : policy.resolve();
     } catch (error) {
       this.logger?.debug?.(`[browser-bidi] sandbox policy resolve failed: ${error.message}`);
@@ -166,8 +172,7 @@ export class FileGate {
   async assertUploadFiles(files, exec) {
     if (!Array.isArray(files) || files.length === 0) throw new Error('upload needs at least one file path');
     if (files.length > 20) throw new Error('upload accepts at most 20 files per call');
-    const session = this.#sessionFor(exec);
-    const cwd = String(session?.header?.cwd || session?.cwd || process.cwd());
+    const cwd = this.cwdFor(exec);
     const { fs } = this.#services();
     const resolved = [];
     for (const entry of files) {

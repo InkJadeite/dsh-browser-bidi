@@ -3,6 +3,7 @@
 // the middleware (lease check, judge, trace).
 import path from 'node:path';
 import { OUTPUT_DIR } from './browser.mjs';
+import { matchFields, prune } from './decisions.mjs';
 
 const objectOutput = {
   schema: { type: 'object' },
@@ -132,6 +133,7 @@ export function compositeTools() {
               + 'fill/click wait for DOM stability by default; pass waitAfter:"none" to disable.',
           },
           stopOnError: { type: 'boolean', description: 'Stop at the first failed step (default true).' },
+          goal: { type: 'string', description: 'What this batch is meant to achieve; the optional decision model reports whether the page reached it.' },
           snapshot: { type: 'boolean' },
           text: { type: 'boolean' },
           includeHidden: { type: 'boolean', description: 'For text: include collapsed content.' },
@@ -329,7 +331,6 @@ export function compositeTools() {
       },
       output: objectOutput,
       isConcurrencySafe: () => true,
-      cacheable: true,
       run: async ({ browser, config }, args) => {
         const page = browser.listPages().pages.find((item) => item.id === args.pageId);
         const text = await browser.text({
@@ -354,19 +355,26 @@ export function compositeTools() {
     },
     {
       name: 'web_find',
-      description: 'Find elements by text, role and/or CSS selector; returns refs with bounding boxes usable by web_act.',
+      description: 'Find elements by text, role and/or CSS selector; returns refs with bounding boxes usable by web_act. Pass goal to drop candidates that clearly have nothing to do with it.',
       parameters: {
         type: 'object',
         properties: {
           pageId, query: { type: 'string' }, text: { type: 'string' },
           role: { type: 'string' }, selector: { type: 'string' }, limit: { type: 'number' },
+          goal: { type: 'string', description: 'What the caller is trying to reach; candidates that clearly do not help are dropped when the decision model is on.' },
         },
         required: ['pageId'],
       },
       output: objectOutput,
       isConcurrencySafe: () => true,
-      cacheable: true,
-      run: async ({ browser }, args) => browser.find(args),
+      run: async ({ browser, judge }, args) => {
+        const found = await browser.find(args);
+        const goal = String(args.goal || '').trim();
+        if (!goal || !judge?.enabled?.()) return found;
+        const pruned = await prune(judge, { goal, candidates: found.matches });
+        if (!pruned) return found;
+        return { ...found, matches: pruned.keep, count: pruned.keep.length, pruned: pruned.dropped };
+      },
     },
     {
       name: 'web_capture',
@@ -394,6 +402,57 @@ export function compositeTools() {
           : path.join(OUTPUT_DIR, 'screenshot.png');
         await gate.assertWritableDir(saveTo ? path.dirname(destination) : OUTPUT_DIR, exec);
         return browser.screenshot(args);
+      },
+    },
+    {
+      name: 'web_fill_fields',
+      description: 'Fill several fields in one call: match each supplied value to a field on the page, then type them in document order. The decision model only picks fields; it never writes text, and nothing is submitted.',
+      parameters: {
+        type: 'object',
+        properties: {
+          pageId,
+          values: {
+            type: 'array',
+            description: 'Values to place, each { key, value }. key names the value (for example "收货人" or "startDate"); value is the text to type.',
+          },
+          waitAfter: { type: 'string', enum: ['none', 'stable'] },
+        },
+        required: ['pageId', 'values'],
+      },
+      output: objectOutput,
+      isConcurrencySafe: () => false,
+      leased: true,
+      run: async ({ browser, judge, config }, args) => {
+        if (!judge?.enabled?.()) {
+          throw new Error('web_fill_fields needs the decision model (judgeType=systemone); '
+            + 'use web_act with explicit targets when it is off');
+        }
+        const values = (Array.isArray(args.values) ? args.values : [])
+          .map((item) => ({ key: String(item?.key || '').trim(), value: String(item?.value ?? '') }))
+          .filter((item) => item.key);
+        if (!values.length) throw new Error('web_fill_fields needs at least one { key, value }');
+        const found = await browser.find({ pageId: args.pageId, selector: 'input, textarea, select', limit: 24 });
+        const verdict = await matchFields(judge, { fields: found.matches, values });
+        if (!verdict) throw new Error('the decision model did not answer; use web_act with explicit targets');
+        const filled = [];
+        const unmatched = [];
+        for (const [index, match] of verdict.matches.entries()) {
+          const field = match.fieldIndex === null ? null : found.matches[match.fieldIndex];
+          if (!field) {
+            unmatched.push({ key: match.key, reason: match.reason });
+            continue;
+          }
+          const value = values[index].value;
+          const result = await browser.fill({
+            pageId: args.pageId, uid: field.uid, value, waitAfter: args.waitAfter || 'stable',
+          });
+          filled.push({
+            key: match.key, uid: field.uid, name: field.name,
+            value: result.value ?? null, valueMatches: result.valueMatches ?? null,
+            confidence: match.confidence,
+          });
+        }
+        return { pageId: args.pageId, fields: found.count, filled, unmatched };
       },
     },
   ];

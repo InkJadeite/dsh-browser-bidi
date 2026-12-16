@@ -72,6 +72,7 @@ window.__ModuleLoader__.load({
       panelPickCopied: '输入框用不了，元素信息已复制。',
       panelPickNoInput: '当前会话没有可用的输入框。',
       panelPageDiff: '页面变化：',
+      panelContentChanged: '内容已变化',
       panelNewTab: '新建标签页',
       panelCloseTab: '关闭标签页',
       tagLink: '链接',
@@ -168,6 +169,7 @@ window.__ModuleLoader__.load({
       panelPickCopied: 'No input box here; the element info was copied.',
       panelPickNoInput: 'This session has no usable input box.',
       panelPageDiff: 'Page changed: ',
+      panelContentChanged: 'content changed',
       panelNewTab: 'New tab',
       panelCloseTab: 'Close tab',
       tagLink: 'link',
@@ -410,7 +412,7 @@ window.__ModuleLoader__.load({
       try { return JSON.parse(String(ref)); } catch { return { tag: String(ref) }; }
     }
 
-    function diffLines(diff) {
+    function diffLines(diff, t) {
       const parts = [];
       if (diff.url) parts.push(diff.url.to);
       if (diff.title) parts.push(diff.title.to);
@@ -420,6 +422,7 @@ window.__ModuleLoader__.load({
       if (diff.dialogs && diff.dialogs.removed && diff.dialogs.removed.length) {
         parts.push(`-${diff.dialogs.removed.join(' / ')}`);
       }
+      if (diff.content && t) parts.push(t('panelContentChanged'));
       return parts.join(' · ');
     }
 
@@ -524,7 +527,7 @@ window.__ModuleLoader__.load({
             setPageId(data.result.pageId);
           }
           if (data.pageDiff) {
-            const text = diffLines(data.pageDiff);
+            const text = diffLines(data.pageDiff, t);
             if (text) setNotice({ kind: 'diff', text: t('panelPageDiff') + text });
           }
           return data;

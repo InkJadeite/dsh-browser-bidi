@@ -94,8 +94,8 @@ all page operations go through it.
 
 **Cleanup on failure.** If the browser or client exits badly, the leftover session is closed.
 
-**One pass per call.** Every action crosses page leases, dispatch, caching and optional
-tracing; a URL or title change is attached to the result.
+**One pass per call.** Every action crosses page leases, dispatch, change notices and optional
+tracing; a URL or title change is attached to the result, and a failed call reports it too.
 
 **Writes respect the sandbox.** Uploads only read local files; downloads and screenshot
 saves are checked against the current session's DSH file policy and return the same denial
@@ -104,13 +104,20 @@ marker as the built-in file tools.
 More detail on behavior, configuration fields and known limits is in
 [docs/DETAIL.md](./docs/DETAIL.md).
 
-## Todo
+## Decision model (optional)
 
-- **Keep the Jev judgment layer hidden for now.** The judge HTTP decision protocol
-  (execute / skip / rewrite) already runs in the middleware, but there is no stable Jev
-  endpoint or settled decision contract yet, so the settings page does not expose
-  `judgeType` / `judgeUrl` / `judgeTimeoutMs`. Once the endpoint, failure fallback and
-  end-to-end tests are settled, the fields will come back with proper documentation.
+`judgeType: systemone` wires a System One decision endpoint into the middleware. It answers
+typed questions only (yes/no, pick one, rate) and never generates text — what to write is
+still the main model's job. The default is `none`, which behaves exactly as if the layer did
+not exist.
+
+When on, it is used in seven places: a deny-only guard on sensitive operations, target
+relocation for stale refs, verification-wall detection (telling a wall that blocks the page
+from a widget that merely lives in the DOM), `web_act` batch verification, a repetition
+hint, `web_find` candidate pruning and `web_fill_fields` field matching. The questions and
+the abstain rules live in `src/decisions.mjs`.
+
+These fields are `cordis.patch.yml` only for now; the settings page does not expose them yet.
 
 ## License
 

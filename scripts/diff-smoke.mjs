@@ -49,7 +49,7 @@ const browser = new BrowserManager({ getConfig: () => config, logger: { info() {
 const live = new LiveController({ browser, getConfig: () => config, logger: console });
 const pipeline = new Pipeline({
   getConfig: () => ({ ...config, leaseMode: 'off', judgeType: 'none', traceFile: '' }),
-  judge: { decide: async () => ({ decision: 'execute', ms: 0 }) },
+  judge: { enabled: () => false, minConfidence: () => 0.8, ask: async () => null },
   browser,
   leases: { check: () => null },
   gate: {},

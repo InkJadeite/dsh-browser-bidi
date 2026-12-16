@@ -34,10 +34,16 @@ export const Config = z.object({
   /** Empty means DEFAULT_DOWNLOAD_DIR (~/.dsh/browser-bidi-output/downloads). */
   downloadPath: z.string().default('').volatile(),
   allowDownloads: z.boolean().default(true).volatile(),
-  /** none | http */
+  /** none | systemone */
   judgeType: z.string().default('none').volatile(),
-  judgeUrl: z.string().default('').volatile(),
+  /** System One endpoint; any dialect-compatible provider works. */
+  judgeUrl: z.string().default('https://api.siliconflow.cn/v1/systemone').volatile(),
+  judgeModel: z.string().default('SemIf').volatile(),
+  /** Environment variable holding the bearer key; empty sends no Authorization header. */
+  judgeApiKeyEnv: z.string().default('SILICONFLOW_API_KEY').volatile(),
   judgeTimeoutMs: z.number().default(800).volatile(),
+  /** Confidence a decision needs before the plugin acts on it. */
+  judgeMinConfidence: z.number().default(0.8).volatile(),
   /** Optional JSONL trace path; empty disables file tracing. */
   traceFile: z.string().default('').volatile(),
   /** Optional installer URL mirror; empty resolves the official Mozilla URL. */
@@ -75,9 +81,12 @@ export function readConfig(config = {}) {
     maxTextChars: Number(read(config.maxTextChars, 20000)) || 20000,
     downloadPath: path.resolve(downloadPath || DEFAULT_DOWNLOAD_DIR),
     allowDownloads: Boolean(read(config.allowDownloads, true)),
-    judgeType: String(read(config.judgeType, 'none')) === 'http' ? 'http' : 'none',
+    judgeType: String(read(config.judgeType, 'none')) === 'systemone' ? 'systemone' : 'none',
     judgeUrl: String(read(config.judgeUrl, '') || '').trim(),
+    judgeModel: String(read(config.judgeModel, 'SemIf') || '').trim() || 'SemIf',
+    judgeApiKeyEnv: String(read(config.judgeApiKeyEnv, 'SILICONFLOW_API_KEY') || '').trim(),
     judgeTimeoutMs: Number(read(config.judgeTimeoutMs, 800)) || 800,
+    judgeMinConfidence: Math.min(0.99, Math.max(0.5, Number(read(config.judgeMinConfidence, 0.8)) || 0.8)),
     traceFile: String(read(config.traceFile, '') || '').trim(),
     installerUrl: String(read(config.installerUrl, '') || '').trim(),
   };

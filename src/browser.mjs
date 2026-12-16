@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { BiDiClient, clearMarionetteSession } from './bidi-client.mjs';
+import { relocate } from './decisions.mjs';
 import { downscalePng, pngInfo } from './png.mjs';
 import {
   contentSignatureExpression, fileInputExpression, fileInputStateExpression,
   findExpression, focusExpression, locateExpression, scrollExpression, selectExpression,
   setValueExpression, signatureExpression, snapshotExpression, stabilityExpression, stateExpression,
-  textExpression, titleExpression, waitExpression,
+  textExpression, titleExpression, valueExpression, waitExpression,
 } from './snapshot.mjs';
 
 const KEY_SPECIAL = {
@@ -121,13 +122,16 @@ export class BrowserManager {
   #refMeta = new Map();
   /** pageId → document token that the cached refs belong to. */
   #refDoc = new Map();
+  /** How often target resolution had to recover, and what recovered it. */
+  #locateStats = { attempts: 0, hit: 0, relocated: 0, retried: 0, failed: 0, judged: 0, judgedHit: 0 };
   #shotSeq = 0;
   /** The page the model touched last; the sidebar panel follows it by default. */
   lastPageId = null;
 
-  constructor({ getConfig, logger }) {
+  constructor({ getConfig, logger, judge }) {
     this.getConfig = getConfig;
     this.logger = logger;
+    this.judge = judge;
   }
 
   get connected() {
@@ -152,6 +156,7 @@ export class BrowserManager {
       downloads: this.#downloads.length,
       downloadBehavior: this.#downloadBehavior,
       watches: this.#watches.size,
+      locate: { ...this.#locateStats },
       childPid: this.#child?.pid ?? null,
     };
   }
@@ -727,6 +732,7 @@ export class BrowserManager {
     pageId, uid, selector, text, role, index = 0, needVisible = true,
     expectName = '', expectRole = '',
   }) {
+    this.#locateStats.attempts += 1;
     const doc = this.#docFor(pageId, uid);
     const raw = await this.evaluateOn(pageId, locateExpression({
       uid, selector, text, role, index, needVisible, doc, expectName, expectRole,
@@ -734,6 +740,7 @@ export class BrowserManager {
     let result;
     try { result = JSON.parse(String(raw)); } catch { result = null; }
     if (result?.ok) {
+      this.#locateStats[result.via === 'relocated' ? 'relocated' : 'hit'] += 1;
       const previous = uid ? this.#refMeta.get(pageId)?.get(uid) : null;
       this.#rememberRefs(pageId, result.doc, {
         [result.uid]: {
@@ -751,29 +758,70 @@ export class BrowserManager {
     if (uid && result?.reason !== 'document-changed' && result?.reason !== 'expect-mismatch') {
       const meta = this.#refMeta.get(pageId)?.get(uid);
       if (meta) {
-        const retries = [];
-        if (meta.name) retries.push({ text: meta.name, role: meta.role || '' });
-        if (meta.selector) retries.push({ selector: meta.selector });
-        for (const retry of retries) {
-          const retryRaw = await this.evaluateOn(pageId, locateExpression({
-            ...retry, index, needVisible, doc: this.#refDoc.get(pageId) || '',
-            expectName, expectRole,
-          }));
-          let retried;
-          try { retried = JSON.parse(String(retryRaw)); } catch { retried = null; }
-          if (retried?.ok) {
-            this.#rememberRefs(pageId, retried.doc, {
-              [retried.uid]: {
-                role: retried.role, name: retried.name, tag: retried.tag,
-                selector: meta.selector || '', rect: retried.rect,
-              },
-            });
-            return { ...retried, requestedUid: uid, relocated: true };
+        const recovered = await this.#recoverRef(pageId, meta, { index, needVisible, expectName, expectRole });
+        if (recovered) return { ...recovered, requestedUid: uid, relocated: true };
+      }
+    }
+    this.#locateStats.failed += 1;
+    throw this.#locateError({ uid, selector, text, role }, result);
+  }
+
+  /**
+   * Re-find a uid the page no longer holds. The descriptor retries stay the
+   * default; when several elements match the descriptor, a decision model may
+   * pick one. A `document-changed` ref never reaches here: that is another
+   * document, not a re-render, and guessing would click an unrelated element.
+   */
+  async #recoverRef(pageId, meta, { index, needVisible, expectName, expectRole }) {
+    const attempts = [];
+    if (meta.name) attempts.push({ text: meta.name, role: meta.role || '' });
+    if (meta.selector) attempts.push({ selector: meta.selector });
+    const canJudge = this.judge?.enabled?.() === true;
+    for (const attempt of attempts) {
+      this.#locateStats.retried += 1;
+      if (canJudge) {
+        let candidates = [];
+        try { candidates = (await this.find({ pageId, ...attempt, limit: 8 })).matches; } catch { candidates = []; }
+        if (candidates.length > 1) {
+          const picked = await relocate(this.judge, { target: meta, candidates });
+          if (picked) {
+            this.#locateStats.judged += 1;
+            const judgedRaw = await this.evaluateOn(pageId, locateExpression({
+              uid: picked.uid, needVisible, doc: this.#docFor(pageId, picked.uid),
+              expectName, expectRole,
+            }));
+            let judged;
+            try { judged = JSON.parse(String(judgedRaw)); } catch { judged = null; }
+            if (judged?.ok) {
+              this.#locateStats.judgedHit += 1;
+              this.#rememberRefs(pageId, judged.doc, {
+                [judged.uid]: {
+                  role: judged.role, name: judged.name, tag: judged.tag,
+                  selector: meta.selector || '', rect: judged.rect,
+                },
+              });
+              return judged;
+            }
           }
         }
       }
+      const retryRaw = await this.evaluateOn(pageId, locateExpression({
+        ...attempt, index, needVisible, doc: this.#refDoc.get(pageId) || '',
+        expectName, expectRole,
+      }));
+      let retried;
+      try { retried = JSON.parse(String(retryRaw)); } catch { retried = null; }
+      if (retried?.ok) {
+        this.#rememberRefs(pageId, retried.doc, {
+          [retried.uid]: {
+            role: retried.role, name: retried.name, tag: retried.tag,
+            selector: meta.selector || '', rect: retried.rect,
+          },
+        });
+        return retried;
+      }
     }
-    throw this.#locateError({ uid, selector, text, role }, result);
+    return null;
   }
 
   #locateError(request, result) {
@@ -1020,10 +1068,26 @@ export class BrowserManager {
     if (waitAfter === 'stable' || waitAfter === true) {
       await this.waitStable({ pageId, quietMs, timeoutMs: 1200 });
     }
+    // Typing can silently fail: a masked field reformats the text, a controlled
+    // component resets it, a readonly field ignores the keys. Read the field
+    // back so the caller sees what actually landed instead of assuming it did.
+    const readBack = await this.#readValue(pageId, target.uid);
     return {
       filled: true, pageId, uid: target.uid, length: content.length,
       relocated: Boolean(target.relocated), contentEditable: Boolean(focused.contentEditable),
+      ...(readBack === null ? {} : { value: readBack, valueMatches: readBack === content }),
     };
+  }
+
+  /** What a ref actually holds; null when the ref is gone. */
+  async #readValue(pageId, uid) {
+    try {
+      const raw = await this.evaluateOn(pageId, valueExpression(uid), { track: false });
+      const parsed = JSON.parse(String(raw || 'null'));
+      return parsed?.ok ? String(parsed.value ?? '') : null;
+    } catch {
+      return null;
+    }
   }
 
   async #keyActions(pageId, downKeys, upKeys) {
