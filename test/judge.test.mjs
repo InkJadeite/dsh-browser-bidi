@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createJudge } from '../src/judge.mjs';
 import {
-  captcha, createGuardHook, guard, guardedAction, matchFields, prune, readChoice, readNoul, relocate, stall, verify,
+  captcha, createGuardHook, guard, guardedAction, hostGuardRoute, matchFields, prune, readChoice, readNoul, relocate, stall, verify,
 } from '../src/decisions.mjs';
 import { listProviderKeys } from '../src/provider-keys.mjs';
 
@@ -231,6 +231,46 @@ test('the pre-execute guard hook is a waterfall member', async () => {
   });
   assert.equal((await throwing(exec('bidi_upload', { files: ['a'] }), next)).kind, 'allow');
   assert.equal(nextCalls, 4);
+});
+
+test('Full access and Auto review release sensitive calls before the judge', async () => {
+  assert.equal(hostGuardRoute({ preset: 'auto' }), 'auto-review');
+  assert.equal(hostGuardRoute({ preset: 'danger-full-access' }), 'full-access');
+  assert.equal(hostGuardRoute({ preset: 'workspace-write' }), null);
+  assert.equal(hostGuardRoute({ preset: 'read-only' }), null);
+  assert.equal(hostGuardRoute({ preset: 'custom' }), null);
+  assert.equal(hostGuardRoute({}), null);
+
+  const browser = { listPages: () => ({ pages: [{ id: 'p1', url: 'https://example.test/', title: 'Example' }] }), lastPageId: 'p1' };
+  const exec = (name, args) => ({ name, arguments: args, signal: new AbortController().signal });
+  let nextCalls = 0;
+  const next = async () => { nextCalls += 1; return { kind: 'allow' }; };
+  let asked = 0;
+  const judge = {
+    enabled: () => true,
+    minConfidence: () => 0.8,
+    ask: async () => { asked += 1; throw new Error('the judge must not run for a host-released mode'); },
+  };
+
+  const auto = createGuardHook({ judge, browser, sessionPreset: () => 'auto' });
+  assert.deepEqual(
+    await auto(exec('bidi_upload', { pageId: 'p1', files: ['/etc/passwd'] }), next),
+    { kind: 'allow' },
+  );
+  const full = createGuardHook({ judge, browser, sessionPreset: () => 'danger-full-access' });
+  assert.deepEqual(
+    await full(exec('bidi_eval_script', { pageId: 'p1', expression: 'fetch("//x")' }), next),
+    { kind: 'allow' },
+  );
+  assert.equal(asked, 0);
+  assert.equal(nextCalls, 2);
+
+  const workspace = createGuardHook({
+    judge: cannedJudge({ in_scope: { noul: 0.04 } }), browser, sessionPreset: () => 'workspace-write',
+  });
+  const denied = await workspace(exec('bidi_upload', { pageId: 'p1', files: ['/etc/passwd'] }), next);
+  assert.equal(denied.kind, 'deny');
+  assert.equal(nextCalls, 2);
 });
 
 test('listProviderKeys groups configured provider keys without exposing values', async () => {

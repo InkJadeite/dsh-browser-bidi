@@ -117,6 +117,10 @@ seam), target relocation for stale refs, verification-wall detection (telling a 
 blocks the page from a widget that merely lives in the DOM), `web_act` batch verification,
 a repetition hint, `web_find` candidate pruning and `web_fill_fields` field matching. The
 questions and the abstain rules live in `src/decisions.mjs`.
+The guard follows the session's permission preset: under **Full access**, sensitive
+operations proceed directly; under **Auto review** (experimental), the host's per-call
+reviewer owns the decision — allowed calls run, denied calls go to the user for approval;
+only the other presets keep the "confident no refuses, unsure asks" flow.
 
 Open **Decision model (System One, optional)** on the plugin settings page. The provider-key
 field is a dropdown of credential references used by the configured model providers (for
