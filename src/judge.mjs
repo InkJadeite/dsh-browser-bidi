@@ -8,10 +8,24 @@
 const MAX_QUESTIONS = 32;
 
 /** Create the configured System One client. */
-export function createJudge({ getConfig, logger }) {
-  return {
-    kind: () => getConfig().judgeType,
+export function createJudge({ getConfig, logger, resolveKey }) {
+  /** Resolve a credential reference through the host's resolver, or the process environment when none is supplied. */
+  const keyFor = async (ref) => {
+    const name = String(ref || '').trim();
+    if (!name) return '';
+    if (typeof resolveKey === 'function') {
+      try {
+        const value = await resolveKey(name);
+        if (value) return String(value);
+      } catch (error) {
+        logger?.debug?.(`[browser-bidi] credential "${name}" could not be resolved: ${error.message}`);
+      }
+      return '';
+    }
+    return process.env[name] || '';
+  };
 
+  return {
     enabled() {
       const config = getConfig();
       return config.judgeType === 'systemone' && Boolean(config.judgeUrl);
@@ -34,9 +48,9 @@ export function createJudge({ getConfig, logger }) {
         logger?.warn?.(`[browser-bidi] judge skipped: ${names.length} questions exceed the ${MAX_QUESTIONS} per request limit`);
         return null;
       }
-      const key = config.judgeApiKeyEnv ? process.env[config.judgeApiKeyEnv] : '';
       const started = Date.now();
       try {
+        const key = await keyFor(config.judgeApiKeyEnv);
         const response = await fetch(config.judgeUrl, {
           method: 'POST',
           headers: {

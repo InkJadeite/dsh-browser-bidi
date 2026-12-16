@@ -1,8 +1,10 @@
 // index.mjs — DSH Host plugin for dsh-browser-bidi.
 // Registers bidi_* / web_* tools; every call crosses the middleware in
-// src/pipeline.mjs, which owns the optional judge hook and the page leases.
+// src/pipeline.mjs. The optional System One judge has two host entry points:
+// the tools/pre-execute safety guard and the middleware's post-call hints.
 import { Config, readConfig } from './config.mjs';
 import { BrowserManager } from './src/browser.mjs';
+import { createGuardHook } from './src/decisions.mjs';
 import { FileGate } from './src/files.mjs';
 import { LeaseStore } from './src/leases.mjs';
 import { createJudge } from './src/judge.mjs';
@@ -23,8 +25,17 @@ export { Config };
 export function apply(ctx, config) {
   const getConfig = () => readConfig(config);
   const logger = ctx.logger;
-  const judge = createJudge({ getConfig, logger });
+  const resolveKey = async (name) => {
+    const credentials = typeof ctx.get === 'function' ? ctx.get('credentials') : null;
+    if (typeof credentials?.resolve === 'function') {
+      const hit = await credentials.resolve(name);
+      return hit?.value || '';
+    }
+    return process.env[name] || '';
+  };
+  const judge = createJudge({ getConfig, logger, resolveKey });
   const browser = new BrowserManager({ getConfig, logger, judge });
+  ctx.on('tools/pre-execute', createGuardHook({ judge, browser, logger }));
   const leases = new LeaseStore({ getConfig });
   const gate = new FileGate({ ctx, logger });
   const pipeline = new Pipeline({ getConfig, judge, browser, leases, gate, logger });

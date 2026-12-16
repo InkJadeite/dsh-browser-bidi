@@ -111,13 +111,19 @@ typed questions only (yes/no, pick one, rate) and never generates text — what 
 still the main model's job. The default is `none`, which behaves exactly as if the layer did
 not exist.
 
-When on, it is used in seven places: a deny-only guard on sensitive operations, target
-relocation for stale refs, verification-wall detection (telling a wall that blocks the page
-from a widget that merely lives in the DOM), `web_act` batch verification, a repetition
-hint, `web_find` candidate pruning and `web_fill_fields` field matching. The questions and
-the abstain rules live in `src/decisions.mjs`.
+When on, it is used in seven places: a guard on sensitive operations (a confident "no"
+refuses; an unsure answer asks the user through the host's `tools/pre-execute` approval
+seam), target relocation for stale refs, verification-wall detection (telling a wall that
+blocks the page from a widget that merely lives in the DOM), `web_act` batch verification,
+a repetition hint, `web_find` candidate pruning and `web_fill_fields` field matching. The
+questions and the abstain rules live in `src/decisions.mjs`.
 
-These fields are `cordis.patch.yml` only for now; the settings page does not expose them yet.
+Open **Decision model (System One, optional)** on the plugin settings page. The provider-key
+field is a dropdown of credential references used by the configured model providers (for
+example `SILICONFLOW_API_KEY`, `OPENCODE_GO_API_KEY`), plus a custom-reference option for
+any name or for leaving the key empty. The Host resolves the value through DSH's credential
+store (`ctx.credentials.resolve`); the page only sees the reference name and whether it is
+set, never the key. Editing `cordis.patch.yml` directly also works.
 
 ## License
 

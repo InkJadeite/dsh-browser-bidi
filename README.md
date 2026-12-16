@@ -101,12 +101,17 @@
 （是否 / 选哪个 / 几级），不生成文本——要写什么字仍然由主模型决定。默认 `none`，
 行为与没有这一层时完全一致。
 
-打开后用在七处：敏感操作守门（只能否决，不能放行）、失效 ref 的目标重定位、
+打开后用在七处：敏感操作守门（明确判否则拒绝，拿不准时经宿主 `tools/pre-execute`
+向用户确认）、失效 ref 的目标重定位、
 人机验证识别（区分"真的挡住页面"和"只是常驻在 DOM 里"）、`web_act` 批量验收、
 打转提示、`web_find` 候选剪枝、`web_fill_fields` 字段匹配。问题措辞和弃权规则
 写在 `src/decisions.mjs` 里，细节见 [docs/DETAIL.md](./docs/DETAIL.md#决策模型system-one)。
 
-这组字段目前只能写 `cordis.patch.yml`，配置页还没露出来。
+在插件配置页的「决策模型（System One，可选）」区块里打开。供应商密钥一栏是下拉框：
+列出当前已配置的模型供应商所引用的凭据名称（例如 `SILICONFLOW_API_KEY`、
+`OPENCODE_GO_API_KEY`），也可以选「自定义凭据引用…」手填任意变量名或留空。
+Host 通过 DSH 的凭据库 `ctx.credentials.resolve` 读取密钥值，页面只拿得到名称与
+是否已配置，密钥本身不离开 Host；直接写 `cordis.patch.yml` 同样有效。
 
 ## License
 

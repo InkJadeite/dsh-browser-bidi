@@ -146,8 +146,11 @@ export function guardedAction(tool, args) {
 }
 
 /**
- * Veto a sensitive operation that has nothing to do with the page's task.
- * Only a confident "no" refuses; an undecided answer lets the call through.
+ * Judge whether a sensitive operation belongs to the page's task.
+ *
+ * A confident "no" refuses, a confident "yes" lets the call continue, and an
+ * unsure answer asks the user through the host's approval seam. A malformed or
+ * missing answer is no opinion at all: the call continues on the default path.
  */
 export async function guard(judge, { tool, args, page, signal }) {
   const target = guardedAction(tool, args);
@@ -179,13 +182,65 @@ export async function guard(judge, { tool, args, page, signal }) {
   const min = judge.minConfidence();
   const scope = readNoul(result.answers.in_scope, min);
   if (scope.decided && scope.value === false) {
-    return { denied: true, reason: 'out of scope', p: scope.p, ms: result.ms };
+    return { effect: 'deny', reason: `out of scope: ${target.action}`, p: scope.p, ms: result.ms };
   }
   const serves = questions.serves_intent ? readNoul(result.answers.serves_intent, min) : null;
   if (serves?.decided && serves.value === false) {
-    return { denied: true, reason: 'does not serve the stated intent', p: serves.p, ms: result.ms };
+    return {
+      effect: 'deny', reason: `does not serve the stated intent: ${target.action}`,
+      p: serves.p, ms: result.ms,
+    };
   }
-  return { denied: false, ms: result.ms };
+  const unsure = [scope, serves].some((answer) => answer && answer.p !== null && !answer.decided);
+  if (unsure) {
+    return {
+      effect: 'ask',
+      reason: `safety check is unsure whether ${target.action} belongs to this page task`,
+      display: {
+        en: `The safety check is unsure whether this operation belongs to the current page task: ${target.action}. Allow it once?`,
+        zh: `安全校验不确定这个操作是否与当前页面任务相关：${target.action}。允许本次执行吗？`,
+      },
+      p: scope.p ?? serves?.p ?? null,
+      ms: result.ms,
+    };
+  }
+  return { effect: 'allow', ms: result.ms };
+}
+
+/**
+ * The host `tools/pre-execute` listener for the safety guard. It is a
+ * waterfall member: anything it does not refuse or ask about continues through
+ * `next()`, so ordinary tools and other plugins' policy are untouched.
+ */
+export function createGuardHook({ judge, browser, logger }) {
+  return async (exec, next) => {
+    if (!judge?.enabled?.()) return next();
+    const tool = String(exec?.name || '');
+    const args = exec?.arguments && typeof exec.arguments === 'object' ? exec.arguments : {};
+    if (!guardedAction(tool, args)) return next();
+    let page = null;
+    try {
+      const pages = browser?.listPages?.().pages || [];
+      const wanted = args?.pageId || browser?.lastPageId;
+      page = pages.find((item) => item.id === wanted) || pages[0] || null;
+    } catch { /* no page registry: the guard still sees the operation itself */ }
+    let verdict = null;
+    try {
+      verdict = await guard(judge, { tool, args, page, signal: exec?.signal });
+    } catch (error) {
+      logger?.debug?.(`[browser-bidi] guard skipped: ${error.message}`);
+      return next();
+    }
+    if (verdict?.effect === 'deny') return { kind: 'deny', reason: `refused by the safety check (${verdict.reason})` };
+    if (verdict?.effect === 'ask') {
+      return {
+        kind: 'ask',
+        reason: `approval needed for a sensitive browser operation: ${verdict.reason}`,
+        displayReason: { en: verdict.display.en, zh: verdict.display.zh, 'zh-CN': verdict.display.zh },
+      };
+    }
+    return next();
+  };
 }
 
 /* ---------------------------------------------------------------- captcha */
