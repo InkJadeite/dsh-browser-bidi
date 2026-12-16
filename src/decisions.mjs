@@ -208,16 +208,46 @@ export async function guard(judge, { tool, args, page, signal }) {
 }
 
 /**
+ * Sensitive operations can be released by a host permission mode before the
+ * System One guard asks anything:
+ *   auto                — Auto review (experimental) runs its own per-call
+ *                         reviewer. Allowed calls proceed; denied calls are
+ *                         relayed to the user by that layer, not by us.
+ *   danger-full-access  — Full access explicitly runs sensitive operations
+ *                         with no approval prompts; asking would only fail
+ *                         closed under the paired `never` policy.
+ * Every other preset returns null and keeps the judge's deny/ask flow.
+ */
+export function hostGuardRoute({ preset } = {}) {
+  if (preset === 'auto') return 'auto-review';
+  if (preset === 'danger-full-access') return 'full-access';
+  return null;
+}
+
+/**
  * The host `tools/pre-execute` listener for the safety guard. It is a
  * waterfall member: anything it does not refuse or ask about continues through
  * `next()`, so ordinary tools and other plugins' policy are untouched.
+ * `sessionPreset(exec)` reads the calling session's effective preset; when it
+ * names Auto review or Full access, the host's release flow owns the call.
  */
-export function createGuardHook({ judge, browser, logger }) {
+export function createGuardHook({ judge, browser, logger, sessionPreset }) {
   return async (exec, next) => {
     if (!judge?.enabled?.()) return next();
     const tool = String(exec?.name || '');
     const args = exec?.arguments && typeof exec.arguments === 'object' ? exec.arguments : {};
     if (!guardedAction(tool, args)) return next();
+    let preset = null;
+    try {
+      preset = sessionPreset?.(exec) ?? null;
+    } catch (error) {
+      logger?.debug?.(`[browser-bidi] guard preset lookup skipped: ${error.message}`);
+    }
+    const route = hostGuardRoute({ preset });
+    if (route) {
+      logger?.debug?.(`[browser-bidi] guard released ${tool} by host ${route} mode (preset=${preset})`);
+      return next();
+    }
     let page = null;
     try {
       const pages = browser?.listPages?.().pages || [];

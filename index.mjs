@@ -35,7 +35,13 @@ export function apply(ctx, config) {
   };
   const judge = createJudge({ getConfig, logger, resolveKey });
   const browser = new BrowserManager({ getConfig, logger, judge });
-  ctx.on('tools/pre-execute', createGuardHook({ judge, browser, logger }));
+  const sessionPreset = (exec) => {
+    const session = exec?.agent?.session;
+    if (!session) return null;
+    const presets = typeof ctx.get === 'function' ? ctx.get('permissionPresets') : null;
+    return typeof presets?.current === 'function' ? presets.current(session) : null;
+  };
+  ctx.on('tools/pre-execute', createGuardHook({ judge, browser, logger, sessionPreset }));
   const leases = new LeaseStore({ getConfig });
   const gate = new FileGate({ ctx, logger });
   const pipeline = new Pipeline({ getConfig, judge, browser, leases, gate, logger });
