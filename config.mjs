@@ -14,6 +14,10 @@ export const DEFAULT_PROFILE = path.join(os.homedir(), '.dsh', 'browser-bidi-pro
 /** Default folder for files the browser saves; the sandbox still fences it. */
 export const DEFAULT_DOWNLOAD_DIR = path.join(os.homedir(), '.dsh', 'browser-bidi-output', 'downloads');
 
+/** Default System One endpoint and model; any dialect-compatible provider can be substituted. */
+export const DEFAULT_JUDGE_URL = 'https://api.siliconflow.cn/v1/systemone';
+export const DEFAULT_JUDGE_MODEL = 'SemIf';
+
 export const Config = z.object({
   firefoxPath: z.string().default(DEFAULT_FIREFOX).volatile(),
   /** Empty means DEFAULT_PROFILE (~/.dsh/browser-bidi-profile). */
@@ -37,9 +41,9 @@ export const Config = z.object({
   /** none | systemone */
   judgeType: z.string().default('none').volatile(),
   /** System One endpoint; any dialect-compatible provider works. */
-  judgeUrl: z.string().default('https://api.siliconflow.cn/v1/systemone').volatile(),
-  judgeModel: z.string().default('SemIf').volatile(),
-  /** Environment variable holding the bearer key; empty sends no Authorization header. */
+  judgeUrl: z.string().default(DEFAULT_JUDGE_URL).volatile(),
+  judgeModel: z.string().default(DEFAULT_JUDGE_MODEL).volatile(),
+  /** Credential reference (not the key) resolved through DSH's credential store; empty sends no Authorization header. */
   judgeApiKeyEnv: z.string().default('SILICONFLOW_API_KEY').volatile(),
   judgeTimeoutMs: z.number().default(800).volatile(),
   /** Confidence a decision needs before the plugin acts on it. */
@@ -82,8 +86,8 @@ export function readConfig(config = {}) {
     downloadPath: path.resolve(downloadPath || DEFAULT_DOWNLOAD_DIR),
     allowDownloads: Boolean(read(config.allowDownloads, true)),
     judgeType: String(read(config.judgeType, 'none')) === 'systemone' ? 'systemone' : 'none',
-    judgeUrl: String(read(config.judgeUrl, '') || '').trim(),
-    judgeModel: String(read(config.judgeModel, 'SemIf') || '').trim() || 'SemIf',
+    judgeUrl: String(read(config.judgeUrl, DEFAULT_JUDGE_URL) || '').trim(),
+    judgeModel: String(read(config.judgeModel, DEFAULT_JUDGE_MODEL) || '').trim() || DEFAULT_JUDGE_MODEL,
     judgeApiKeyEnv: String(read(config.judgeApiKeyEnv, 'SILICONFLOW_API_KEY') || '').trim(),
     judgeTimeoutMs: Number(read(config.judgeTimeoutMs, 800)) || 800,
     judgeMinConfidence: Math.min(0.99, Math.max(0.5, Number(read(config.judgeMinConfidence, 0.8)) || 0.8)),

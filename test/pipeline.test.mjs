@@ -225,35 +225,6 @@ test('a failed call still reports what the page did', async () => {
   );
 });
 
-test('the guard refuses a sensitive call the decision model rejects', async () => {
-  const judge = stubJudge({ in_scope: { type: 'noul', noul: 0.04 } });
-  const pipeline = makePipeline(baseConfig, { judge });
-  const def = { name: 'bidi_upload', leased: false, run: async () => ({ uploaded: 1 }) };
-  await assert.rejects(
-    () => pipeline.run(def, { pageId: 'p1', files: ['/etc/passwd'] }, execFor('a')),
-    /refused by the safety check/,
-  );
-  assert.deepEqual(judge.asked[0], ['in_scope']);
-  assert.equal(pipeline.stats().denied, 1);
-});
-
-test('an undecided guard answer lets the call through', async () => {
-  const judge = stubJudge({ in_scope: { type: 'noul', noul: 0.5 } });
-  const pipeline = makePipeline(baseConfig, { judge });
-  const def = { name: 'bidi_upload', leased: false, run: async () => ({ uploaded: 1 }) };
-  const result = await pipeline.run(def, { pageId: 'p1', files: ['notes.txt'] }, execFor('a'));
-  assert.equal(result.uploaded, 1);
-});
-
-test('an ordinary read never reaches the guard', async () => {
-  const judge = stubJudge({ in_scope: { type: 'noul', noul: 0.01 } });
-  const pipeline = makePipeline(baseConfig, { judge });
-  const def = { name: 'bidi_text', leased: false, run: async () => ({ text: 'ok' }) };
-  const result = await pipeline.run(def, { pageId: 'p1' }, execFor('a'));
-  assert.equal(result.text, 'ok');
-  assert.equal(judge.asked.length, 0);
-});
-
 test('a modal on screen gets a verification verdict, a clean page does not', async () => {
   const judge = stubJudge({
     blocked: { type: 'noul', noul: 0.93 },

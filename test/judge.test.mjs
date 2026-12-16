@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createJudge } from '../src/judge.mjs';
 import {
-  captcha, guard, guardedAction, matchFields, prune, readChoice, readNoul, relocate, stall, verify,
+  captcha, createGuardHook, guard, guardedAction, matchFields, prune, readChoice, readNoul, relocate, stall, verify,
 } from '../src/decisions.mjs';
+import { listProviderKeys } from '../src/provider-keys.mjs';
 
 async function startSystemOne(handler) {
   const server = createServer((req, res) => {
@@ -27,8 +28,12 @@ const baseConfig = {
   judgeTimeoutMs: 300, judgeMinConfidence: 0.8,
 };
 
-function judgeFor(config, logger) {
-  return createJudge({ getConfig: () => ({ ...baseConfig, ...config }), logger: logger || { warn() {} } });
+function judgeFor(config, logger, resolveKey) {
+  return createJudge({
+    getConfig: () => ({ ...baseConfig, ...config }),
+    logger: logger || { warn() {} },
+    resolveKey,
+  });
 }
 
 /** A judge that answers from a fixed map, without any HTTP. */
@@ -70,11 +75,28 @@ test('ask sends the bearer key named by judgeApiKeyEnv', async (t) => {
     return { answers: {} };
   });
   t.after(() => server.close());
-  process.env.DSH_BIDI_TEST_KEY = 'secret-value';
-  t.after(() => { delete process.env.DSH_BIDI_TEST_KEY; });
-  const judge = judgeFor({ judgeUrl: server.url, judgeApiKeyEnv: 'DSH_BIDI_TEST_KEY' });
+  const looked = [];
+  const judge = judgeFor({ judgeUrl: server.url, judgeApiKeyEnv: 'SILICONFLOW_API_KEY' }, undefined, async (ref) => {
+    looked.push(ref);
+    return 'stored-secret';
+  });
   await judge.ask({ state: 'x', questions: { q: { type: 'noul', instructions: 'q' } } });
-  assert.equal(auth, 'Bearer secret-value');
+  assert.deepEqual(looked, ['SILICONFLOW_API_KEY']);
+  assert.equal(auth, 'Bearer stored-secret');
+});
+
+test('an empty credential reference sends no Authorization header', async (t) => {
+  let auth = 'unset';
+  const server = await startSystemOne(({ headers }) => {
+    auth = headers.authorization;
+    return { answers: {} };
+  });
+  t.after(() => server.close());
+  let looked = 0;
+  const judge = judgeFor({ judgeUrl: server.url, judgeApiKeyEnv: '' }, undefined, async () => { looked += 1; return 'x'; });
+  await judge.ask({ state: 'x', questions: { q: { type: 'noul', instructions: 'q' } } });
+  assert.equal(auth, undefined);
+  assert.equal(looked, 0);
 });
 
 test('ask returns null on a failed request and on a malformed body', async (t) => {
@@ -143,19 +165,130 @@ test('guard refuses on a confident no and asks about intent only when one is sta
   const denied = await guard(cannedJudge({ in_scope: { noul: 0.03 } }), {
     tool: 'bidi_upload', args: { files: ['/etc/passwd'] }, page: { url: 'https://example.test/' },
   });
-  assert.equal(denied.denied, true);
-  assert.equal(denied.reason, 'out of scope');
+  assert.equal(denied.effect, 'deny');
+  assert.match(denied.reason, /out of scope/);
 
   const offIntent = await guard(cannedJudge({ in_scope: { noul: 0.9 }, serves_intent: { noul: 0.02 } }), {
     tool: 'bidi_upload', args: { files: ['a.txt'], intent: '上传简历' }, page: { url: 'https://example.test/' },
   });
-  assert.equal(offIntent.denied, true);
-  assert.equal(offIntent.reason, 'does not serve the stated intent');
+  assert.equal(offIntent.effect, 'deny');
+  assert.match(offIntent.reason, /does not serve the stated intent/);
 
   const allowed = await guard(cannedJudge({ in_scope: { noul: 0.9 }, serves_intent: { noul: 0.9 } }), {
     tool: 'bidi_upload', args: { files: ['a.txt'], intent: '上传简历' }, page: { url: 'https://example.test/' },
   });
-  assert.equal(allowed.denied, false);
+  assert.equal(allowed.effect, 'allow');
+});
+
+test('an unsure guard answer asks the user instead of guessing', async () => {
+  const unsure = await guard(cannedJudge({ in_scope: { noul: 0.5 } }), {
+    tool: 'bidi_upload', args: { files: ['a.txt'] }, page: { url: 'https://example.test/' },
+  });
+  assert.equal(unsure.effect, 'ask');
+  assert.ok(unsure.display.en.length > 10);
+  assert.ok(unsure.display.zh.length > 5);
+
+  const malformed = await guard(cannedJudge({ in_scope: {} }), {
+    tool: 'bidi_upload', args: { files: ['a.txt'] }, page: { url: 'https://example.test/' },
+  });
+  assert.equal(malformed.effect, 'allow');
+});
+
+test('the pre-execute guard hook is a waterfall member', async () => {
+  const browser = { listPages: () => ({ pages: [{ id: 'p1', url: 'https://example.test/', title: 'Example' }] }), lastPageId: 'p1' };
+  const exec = (name, args) => ({ name, arguments: args, signal: new AbortController().signal });
+  let nextCalls = 0;
+  const next = async () => { nextCalls += 1; return { kind: 'allow' }; };
+
+  const deniedHook = createGuardHook({ judge: cannedJudge({ in_scope: { noul: 0.04 } }), browser });
+  const denied = await deniedHook(exec('bidi_upload', { pageId: 'p1', files: ['/etc/passwd'] }), next);
+  assert.equal(denied.kind, 'deny');
+  assert.match(denied.reason, /refused by the safety check/);
+  assert.equal(nextCalls, 0);
+
+  const unsureHook = createGuardHook({ judge: cannedJudge({ in_scope: { noul: 0.5 } }), browser });
+  const asked = await unsureHook(exec('bidi_eval_script', { pageId: 'p1', expression: 'fetch("//x")' }), next);
+  assert.equal(asked.kind, 'ask');
+  assert.equal(asked.displayReason.en.includes('Allow it once'), true);
+  assert.equal(typeof asked.displayReason.zh, 'string');
+
+  const allowed = await createGuardHook({ judge: cannedJudge({ in_scope: { noul: 0.95 } }), browser })(
+    exec('bidi_upload', { pageId: 'p1', files: ['a.txt'] }), next,
+  );
+  assert.equal(allowed.kind, 'allow');
+  assert.equal(nextCalls, 1);
+
+  await createGuardHook({ judge: cannedJudge({}), browser })(exec('bidi_text', { pageId: 'p1' }), next);
+  assert.equal(nextCalls, 2);
+
+  const off = createGuardHook({ judge: { enabled: () => false, ask: async () => { throw new Error('must not ask'); } }, browser });
+  assert.equal((await off(exec('bidi_upload', { files: ['a'] }), next)).kind, 'allow');
+  assert.equal(nextCalls, 3);
+
+  const throwing = createGuardHook({
+    judge: { enabled: () => true, minConfidence: () => 0.8, ask: async () => { throw new Error('boom'); } },
+    browser,
+  });
+  assert.equal((await throwing(exec('bidi_upload', { files: ['a'] }), next)).kind, 'allow');
+  assert.equal(nextCalls, 4);
+});
+
+test('listProviderKeys groups configured provider keys without exposing values', async () => {
+  const described = [];
+  const ctx = {
+    get(name) {
+      if (name === 'llm') {
+        return {
+          listProviders: () => [
+            { id: 'siliconflow', name: 'SiliconFlow' },
+            { id: 'xiaomi-token-plan-cn', name: 'MiMo' },
+            { id: 'opencode-go', name: 'OpenCode Go' },
+            { id: 'unconfigured', name: 'Unconfigured' },
+          ],
+          listConfigurableProviders: () => [
+            { provider: 'siliconflow', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'siliconflow'] },
+            { provider: 'xiaomi-token-plan-cn', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'xiaomi-token-plan-cn'] },
+            { provider: 'opencode-go', settingsNs: 'row-opencode', settingsPath: [] },
+          ],
+        };
+      }
+      if (name === 'settings') {
+        return {
+          describe: ({ redactSecrets }) => {
+            assert.equal(redactSecrets, true);
+            return [
+              {
+                ns: 'llm-pi-ai',
+                value: {
+                  providers: {
+                    siliconflow: { apiKeyEnv: 'SILICONFLOW_API_KEY' },
+                    'xiaomi-token-plan-cn': {},
+                  },
+                },
+              },
+              { ns: 'row-opencode', value: { provider: 'opencode-go', apiKeyEnv: 'OPENCODE_GO_API_KEY' } },
+            ];
+          },
+        };
+      }
+      if (name === 'credentials') {
+        const set = new Set(['SILICONFLOW_API_KEY', 'XIAOMI_TOKEN_PLAN_CN_API_KEY', 'OPENCODE_GO_API_KEY']);
+        return {
+          describe: async (ref) => {
+            described.push(ref);
+            return { configured: set.has(ref), source: 'file', writable: true, masked: 'sk-…' };
+          },
+        };
+      }
+      return null;
+    },
+  };
+  const keys = await listProviderKeys(ctx, 'SILICONFLOW_API_KEY');
+  assert.deepEqual(keys.map((item) => item.ref), ['OPENCODE_GO_API_KEY', 'SILICONFLOW_API_KEY', 'XIAOMI_TOKEN_PLAN_CN_API_KEY']);
+  assert.deepEqual(keys[1].providers, [{ id: 'siliconflow', name: 'SiliconFlow' }]);
+  assert.equal(JSON.stringify(keys).includes('sk-'), false);
+  assert.equal(JSON.stringify(keys).includes('masked'), false);
+  assert.ok(described.includes('XIAOMI_TOKEN_PLAN_CN_API_KEY'));
 });
 
 test('relocate picks a candidate and gives up on doubt', async () => {

@@ -1,13 +1,13 @@
 // pipeline.mjs — the middleware every tool call crosses:
-//   page default → lease check → guard (optional, deny-only) → dispatch →
-//   change notices (on success and on failure) → trace.
+//   page default → lease check → dispatch → change notices (on success and on
+//   failure) → trace.
 // The judge is a System One decision model: it answers typed questions and never
-// generates text. Every use is fail-open, and the only place it can change an
-// outcome is the guard, which can refuse but never approve.
+// generates text. Hints only add information to a result; the deny/ask guard
+// lives in the host's tools/pre-execute waterfall (decisions.createGuardHook).
 import { appendFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { diffSignatures } from './page-diff.mjs';
-import { captcha, guard, stall, verify } from './decisions.mjs';
+import { captcha, stall, verify } from './decisions.mjs';
 
 const PAGE_DIFF_TOOLS = new Set([
   'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_navigate',
@@ -40,7 +40,7 @@ function describeNotes({ pageDiff, pageChanged, changes }) {
 export class Pipeline {
   #recent = new Map();
   #trace = [];
-  #stats = { calls: 0, failed: 0, guarded: 0, denied: 0 };
+  #stats = { calls: 0, failed: 0 };
 
   constructor({ getConfig, judge, browser, leases, gate, logger }) {
     this.getConfig = getConfig;
@@ -200,19 +200,6 @@ export class Pipeline {
     if (pageId && def.leased !== false) {
       warning = this.leases.check(pageId, owner);
     }
-
-    const denial = await guard(this.judge, { tool: def.name, args, page: before, signal: exec?.signal });
-    if (denial?.denied) {
-      this.#stats.denied += 1;
-      this.#record(owner, { tool: def.name, ok: false, ms: Date.now() - started, denied: true });
-      this.#traceOf({
-        ts: Date.now(), tool: def.name, owner, pageId,
-        ms: Date.now() - started, ok: false, denied: denial.reason,
-      });
-      throw new Error(`refused by the safety check (${denial.reason}); `
-        + 'restate the intent on the call if this operation is intended');
-    }
-    if (denial) this.#stats.guarded += 1;
 
     let value;
     try {

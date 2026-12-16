@@ -3,6 +3,7 @@
 // service, so only an authenticated DSH page can launch or install anything.
 import { existsSync } from 'node:fs';
 import { createInstaller, detectFirefox } from './install.mjs';
+import { listProviderKeys } from './provider-keys.mjs';
 
 const PREFIX = '/dsh-browser-bidi';
 const MAX_BODY_BYTES = 16 * 1024;
@@ -74,6 +75,12 @@ export function registerRoutes({ ctx, host, browser, live, getConfig, logger }) 
     if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
     const config = getConfig();
     const probe = detectFirefox(config);
+    let providerKeys = [];
+    try {
+      providerKeys = await listProviderKeys(ctx, config.judgeApiKeyEnv);
+    } catch (error) {
+      logger?.debug?.(`[browser-bidi] provider key discovery skipped: ${error.message}`);
+    }
     sendJson(res, 200, {
       ok: true,
       ...browser.status(),
@@ -83,6 +90,11 @@ export function registerRoutes({ ctx, host, browser, live, getConfig, logger }) 
       detectedPath: probe.path,
       found: probe.found,
       install: installer.snapshot(),
+      judge: {
+        type: config.judgeType,
+        model: config.judgeModel,
+        providerKeys,
+      },
     });
   });
 

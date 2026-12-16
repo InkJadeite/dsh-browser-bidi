@@ -45,6 +45,21 @@ window.__ModuleLoader__.load({
       allowDownloads: '允许浏览器保存下载文件',
       traceFile: '调用轨迹文件（可选，JSONL）',
       installerUrl: '安装包地址（留空用 Mozilla 官方地址）',
+      judgeSection: '决策模型（System One，可选）',
+      judgeHint: '关闭时不会请求任何决策端点。打开后用于敏感操作守门、失效引用重定位、人机验证识别、批量验收、打转提示与字段匹配；这里只保存凭据引用名，不保存密钥值。',
+      judgeType: '启用决策模型',
+      judgeOff: '关闭（none）',
+      judgeSystemOne: 'System One（systemone）',
+      judgeUrl: '端点地址（System One 兼容）',
+      judgeModel: '模型名',
+      judgeApiKeyEnv: '供应商密钥（凭据引用）',
+      judgeTimeoutMs: '单次超时（毫秒）',
+      judgeMinConfidence: '最低置信度（0.5–0.99）',
+      judgeKeyNone: '不使用密钥（端点免鉴权）',
+      judgeKeyCustom: '自定义凭据引用…',
+      judgeKeyCustomPlaceholder: '例如 OPENAI_API_KEY 或自定义变量名',
+      judgeKeyHint: '从已配置的供应商密钥中选择，或自定义任意凭据引用。密钥值不会离开 Host。',
+      judgeKeyMissing: '未配置',
       save: '保存',
       saving: '保存中…',
       saved: '已保存',
@@ -142,6 +157,21 @@ window.__ModuleLoader__.load({
       allowDownloads: 'Allow the browser to save downloads',
       traceFile: 'Trace file (optional JSONL)',
       installerUrl: 'Installer URL (empty uses Mozilla)',
+      judgeSection: 'Decision model (System One, optional)',
+      judgeHint: 'When off, no decision requests are sent. When on, it drives the sensitive-operation guard, stale-ref relocation, verification-wall detection, batch verification, repetition hints and field matching. Only the credential reference name is stored here, never the key value.',
+      judgeType: 'Enable decision model',
+      judgeOff: 'Off (none)',
+      judgeSystemOne: 'System One (systemone)',
+      judgeUrl: 'Endpoint URL (System One compatible)',
+      judgeModel: 'Model name',
+      judgeApiKeyEnv: 'Provider key (credential reference)',
+      judgeTimeoutMs: 'Timeout per call (ms)',
+      judgeMinConfidence: 'Minimum confidence (0.5–0.99)',
+      judgeKeyNone: 'No key (endpoint needs no auth)',
+      judgeKeyCustom: 'Custom credential reference…',
+      judgeKeyCustomPlaceholder: 'e.g. OPENAI_API_KEY or a custom variable name',
+      judgeKeyHint: 'Pick a configured provider key or type any credential reference. Key values never leave the Host.',
+      judgeKeyMissing: 'not configured',
       save: 'Save',
       saving: 'Saving…',
       saved: 'Saved',
@@ -223,6 +253,14 @@ window.__ModuleLoader__.load({
       { key: 'downloadPath', type: 'text' },
       { key: 'allowDownloads', type: 'bool' },
       { key: 'traceFile', type: 'text' },
+    ];
+    const JUDGE_FIELDS = [
+      { key: 'judgeType', type: 'judgeType' },
+      { key: 'judgeUrl', type: 'text' },
+      { key: 'judgeModel', type: 'text' },
+      { key: 'judgeApiKeyEnv', type: 'key' },
+      { key: 'judgeTimeoutMs', type: 'number' },
+      { key: 'judgeMinConfidence', type: 'number' },
     ];
 
     const S = {
@@ -887,6 +925,7 @@ window.__ModuleLoader__.load({
       const [install, setInstall] = React.useState(null);
       const [pendingRestart, setPendingRestart] = React.useState(false);
       const [checking, setChecking] = React.useState(true);
+      const [customKey, setCustomKey] = React.useState(false);
 
       const refresh = React.useCallback(async () => {
         setChecking(true);
@@ -956,6 +995,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (snap.status !== 'ready' || !snap.value) return;
         setDraft({});
+        setCustomKey(false);
       }, [snap.revision, snap.status]);
 
       if (snap.status === 'unavailable') {
@@ -990,6 +1030,101 @@ window.__ModuleLoader__.load({
       const installText = install && install.phase !== 'idle'
         ? `${install.message || install.phase}${install.percent ? ` · ${install.percent}%` : ''}${install.path ? ` · ${install.path}` : ''}`
         : null;
+
+      const providerKeys = Array.isArray(browserState?.judge?.providerKeys)
+        ? browserState.judge.providerKeys : [];
+      const refOptions = new Set(providerKeys.map((item) => item.ref));
+
+      const renderField = (field) => {
+        const label = h('label', { style: S.label, htmlFor: `bidi-${field.key}` }, t(field.key));
+        if (field.type === 'bool') {
+          return h('div', { style: S.row, key: field.key },
+            label,
+            h('input', {
+              id: `bidi-${field.key}`, type: 'checkbox', checked: Boolean(current(field.key)),
+              disabled: !snap.writable || busy === field.key,
+              onChange: (event) => set(field.key, event.target.checked),
+            }));
+        }
+        if (field.type === 'select' || field.type === 'judgeType') {
+          const options = field.options || ['none', 'systemone'];
+          return h('div', { style: S.row, key: field.key },
+            label,
+            h('select', {
+              id: `bidi-${field.key}`, style: S.input,
+              value: String(current(field.key) ?? ''), disabled: !snap.writable || busy === field.key,
+              onChange: (event) => set(field.key, event.target.value),
+            }, ...options.map((option) => h('option', { key: option, value: option },
+              field.type === 'judgeType' ? t(option === 'systemone' ? 'judgeSystemOne' : 'judgeOff') : option))));
+        }
+        if (field.type === 'key') {
+          const currentRef = String(current('judgeApiKeyEnv') ?? '');
+          const isCustom = customKey || (currentRef !== '' && !refOptions.has(currentRef));
+          const selectValue = isCustom ? '__custom__' : currentRef;
+          const edited = Object.hasOwn(draft, 'judgeApiKeyEnv');
+          const options = [h('option', { key: '__none__', value: '' }, t('judgeKeyNone'))];
+          for (const item of providerKeys) {
+            const names = (item.providers || []).map((provider) => provider.name || provider.id).join(', ');
+            const missing = item.configured ? '' : ` (${t('judgeKeyMissing')})`;
+            options.push(h('option', { key: item.ref, value: item.ref },
+              `${item.ref}${names ? ` · ${names}` : ''}${missing}`));
+          }
+          options.push(h('option', { key: '__custom__', value: '__custom__' }, t('judgeKeyCustom')));
+          return h('div', { style: S.row, key: field.key },
+            label,
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+              h('select', {
+                id: 'bidi-judgeApiKeyEnv', style: S.input, value: selectValue,
+                disabled: !snap.writable || busy === 'judgeApiKeyEnv',
+                onChange: (event) => {
+                  const next = event.target.value;
+                  if (next === '__custom__') {
+                    setCustomKey(true);
+                    return;
+                  }
+                  setCustomKey(false);
+                  setDraft((prev) => { const copy = { ...prev }; delete copy.judgeApiKeyEnv; return copy; });
+                  set('judgeApiKeyEnv', next);
+                },
+              }, ...options),
+              isCustom && h('input', {
+                id: 'bidi-judgeApiKeyEnv-custom', style: S.input, type: 'text',
+                value: edited ? draft.judgeApiKeyEnv : currentRef,
+                placeholder: t('judgeKeyCustomPlaceholder'),
+                disabled: !snap.writable || busy === 'judgeApiKeyEnv',
+                onChange: (event) => setDraft((prev) => ({ ...prev, judgeApiKeyEnv: event.target.value })),
+                onBlur: () => {
+                  if (edited) set('judgeApiKeyEnv', String(draft.judgeApiKeyEnv ?? '').trim());
+                },
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    event.currentTarget.blur();
+                  }
+                },
+              }),
+              h('div', { style: S.hint }, t('judgeKeyHint'))));
+        }
+        const edited = Object.hasOwn(draft, field.key);
+        return h('div', { style: S.row, key: field.key },
+          label,
+          h('input', {
+            id: `bidi-${field.key}`, style: S.input,
+            type: field.type === 'number' ? 'number' : 'text',
+            value: edited ? draft[field.key] : (current(field.key) ?? ''),
+            disabled: !snap.writable || busy === field.key,
+            onChange: (event) => setDraft((prev) => ({ ...prev, [field.key]: event.target.value })),
+            onBlur: () => {
+              if (edited) set(field.key, field.type === 'number' ? Number(draft[field.key]) : draft[field.key]);
+            },
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            },
+          }));
+      };
 
       return h('div', { style: S.page },
         h('div', { style: S.title }, t('title')),
@@ -1032,48 +1167,14 @@ window.__ModuleLoader__.load({
                 onClick: () => { void refresh(); },
               }, t('refresh')))),
           h('div', { style: S.hint }, t('installHint')),
-          installText && h('div', { style: install.ok === false ? S.error : S.hint }, installText)),
+          installText && h('div', { style: install.ok === false ? S.error : S.hint }, installText),
+          ...FIELDS.map(renderField)),
 
-        ...FIELDS.map((field) => {
-          const label = h('label', { style: S.label, htmlFor: `bidi-${field.key}` }, t(field.key));
-          if (field.type === 'bool') {
-            return h('div', { style: S.row, key: field.key },
-              label,
-              h('input', {
-                id: `bidi-${field.key}`, type: 'checkbox', checked: Boolean(current(field.key)),
-                disabled: !snap.writable || busy === field.key,
-                onChange: (event) => set(field.key, event.target.checked),
-              }));
-          }
-          if (field.type === 'select') {
-            return h('div', { style: S.row, key: field.key },
-              label,
-              h('select', {
-                id: `bidi-${field.key}`, style: S.input,
-                value: String(current(field.key) ?? ''), disabled: !snap.writable || busy === field.key,
-                onChange: (event) => set(field.key, event.target.value),
-              }, ...field.options.map((option) => h('option', { key: option, value: option }, option))));
-          }
-          const edited = Object.hasOwn(draft, field.key);
-          return h('div', { style: S.row, key: field.key },
-            label,
-            h('input', {
-              id: `bidi-${field.key}`, style: S.input,
-              type: field.type === 'number' ? 'number' : 'text',
-              value: edited ? draft[field.key] : (current(field.key) ?? ''),
-              disabled: !snap.writable || busy === field.key,
-              onChange: (event) => setDraft((prev) => ({ ...prev, [field.key]: event.target.value })),
-              onBlur: () => {
-                if (edited) set(field.key, field.type === 'number' ? Number(draft[field.key]) : draft[field.key]);
-              },
-              onKeyDown: (event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                }
-              },
-            }));
-        }),
+        h('div', { style: S.section },
+          h('div', { style: S.sectionTitle }, t('judgeSection')),
+          h('div', { style: S.hint }, t('judgeHint')),
+          ...JUDGE_FIELDS.map(renderField)),
+
         h('div', { style: S.status },
           notice
             ? (notice.ok

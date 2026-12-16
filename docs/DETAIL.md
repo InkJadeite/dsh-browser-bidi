@@ -128,7 +128,7 @@ URL 没变时给 `content:{from,to}`（前后各 120 字摘录）。
 
 ## 中间层
 
-每次工具调用都经过 `src/pipeline.mjs`：补默认页 → 租约检查 → 守门（可选，只能否决）→ 分发 → 变化回执（成功和失败都算）→ 轨迹。轨迹默认只记工具名、页、耗时，不记原始参数，设置 `traceFile` 后以 JSONL 追加。
+每次工具调用都经过 `src/pipeline.mjs`：补默认页 → 租约检查 → 分发 → 变化回执（成功和失败都算）→ 轨迹。敏感操作的守门在宿主 `tools/pre-execute` 瀑布里完成（见下）。轨迹默认只记工具名、页、耗时，不记原始参数，设置 `traceFile` 后以 JSONL 追加。
 
 ### 决策模型（System One）
 
@@ -138,7 +138,7 @@ URL 没变时给 `content:{from,to}`（前后各 120 字摘录）。
 
 | 用途 | 位置 | 效果 |
 | --- | --- | --- |
-| 敏感操作守门 | 分发前 | 上传、执行脚本、写 cookie、接受弹窗、允许下载、含 upload/eval 的 `web_act`；只在模型**明确判否**时拒绝，弃权一律放行。给这些工具传 `intent` 会额外问一句"是否服务于该意图" |
+| 敏感操作守门 | 宿主 `tools/pre-execute` | 上传、执行脚本、写 cookie、接受弹窗、允许下载、含 upload/eval 的 `web_act`；模型**明确判否**时返回 `deny`，明确判是则继续，拿不准时返回 `ask` 走宿主的审批通道（会话策略为 never 或无审批通道时会被拒绝）。给这些工具传 `intent` 会额外问一句"是否服务于该意图" |
 | 目标重定位 | `locate` 的恢复路径 | uid 失效、按描述符重试时出现多个候选，才让模型选一个；`document-changed` 永远不重定位 |
 | 人机验证识别 | 动作之后 | 页面确实有弹层时才问，区分"验证真的挡住页面"和"验证组件只是常驻在 DOM 里"。只报告，不尝试绕过 |
 | 批量验收 | `web_act` 之后 | `steps` + 变化回执 + `goal`，给出页面所处阶段和是否达成目标。不自动重试 |
@@ -146,13 +146,15 @@ URL 没变时给 `content:{from,to}`（前后各 120 字摘录）。
 | 候选剪枝 | `web_find` 传 `goal` 时 | 只丢掉模型**明确认为无关**的候选；会丢光就整条不剪 |
 | 字段匹配 | `web_fill_fields` | 把模型给的值匹配到页面字段，然后按文档顺序填入；不提交 |
 
-弃权规则统一：`noul` 落在 0.5 附近视为不确定（不是"中等"）；`choice` 的首选项是弃权项、置信度不足、或前两名差距过小，都算弃权。任何超时、非 200、形状不对都回退到默认路径，并在日志里记一行。
+弃权规则统一：`noul` 落在 0.5 附近视为不确定（不是"中等"）；`choice` 的首选项是弃权项、置信度不足、或前两名差距过小，都算弃权。任何超时、非 200、形状不对都回退到默认路径，并在日志里记一行。守门是例外：模型明确说不在范围内才拒绝，拿不准会问用户而不是自行放行。
 
 `web_fill_fields` 需要这一层开着才能用；关掉时会明确报错，让你改用 `web_act` 显式定位。
 
 ## 配置
 
 在 **Plugins → Bidi 浏览器控制** 打开插件详情，再点开 `browser-bidi` 插件行进入配置页；所有字段都是实时（volatile）字段，保存即写入 profile 的补丁层。
+
+配置页底部有「决策模型（System One，可选）」区块。供应商密钥是一个下拉框：Host 从已配置的模型供应商（`ctx.llm.listProviders()` + 设置的 `apiKeyEnv`）解析出凭据引用名，并附带是否已配置；页面只拿到引用名，拿不到密钥值。也可以选「自定义凭据引用…」手动输入任意变量名。Host 每次发请求前通过 `ctx.credentials.resolve(ref)` 取值；没有凭据服务时才退回进程环境变量。留空则不带 `Authorization` 头。
 
 ## 配置页里的浏览器按钮
 
@@ -183,7 +185,7 @@ URL 没变时给 `content:{from,to}`（前后各 120 字摘录）。
 | `judgeType` | `none` | `none` / `systemone`；后者才启用决策模型 |
 | `judgeUrl` | `https://api.siliconflow.cn/v1/systemone` | System One 端点；任何同方言的提供方都可以（TypeSafe、Clef、自部署） |
 | `judgeModel` | `SemIf` | 端点上的模型名 |
-| `judgeApiKeyEnv` | `SILICONFLOW_API_KEY` | 持有 bearer key 的环境变量名；留空则不带 `Authorization` 头 |
+| `judgeApiKeyEnv` | `SILICONFLOW_API_KEY` | 凭据引用名（如 `SILICONFLOW_API_KEY`、`OPENCODE_GO_API_KEY`），由 DSH 凭据库解析；留空则不带 `Authorization` 头 |
 | `judgeTimeoutMs` | 800 | 单次决策超时，超时按弃权处理 |
 | `judgeMinConfidence` | 0.8 | 低于它的答案一律弃权 |
 | `traceFile` | 空 | JSONL 轨迹路径 |

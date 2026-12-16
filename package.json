@@ -1,6 +1,6 @@
 {
   "name": "dsh-browser-bidi",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A DeepSeek Harness browser plugin: open Firefox, browse pages, take over from the sidebar and reference elements into the conversation.",
   "license": "MIT",
   "type": "module",
@@ -30,7 +30,8 @@
     "smoke": "node scripts/smoke.mjs",
     "smoke:actions": "node scripts/smoke-actions.mjs",
     "smoke:live": "node scripts/live-smoke.mjs",
-    "smoke:diff": "node scripts/diff-smoke.mjs"
+    "smoke:diff": "node scripts/diff-smoke.mjs",
+    "smoke:decisions": "node scripts/decisions-smoke.mjs"
   },
   "exports": {
     ".": "./index.mjs",
