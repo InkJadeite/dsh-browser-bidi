@@ -2,10 +2,21 @@
 // through the Pipeline by construction (index.mjs wraps them).
 import path from 'node:path';
 import { OUTPUT_DIR } from './browser.mjs';
+import { renderPageText, renderSnapshot } from './render.mjs';
 
 const objectOutput = {
   schema: { type: 'object' },
   render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+};
+
+const textOutput = {
+  schema: objectOutput.schema,
+  render: (_args, value) => [{ type: 'text', text: renderPageText(value) }],
+};
+
+const snapshotOutput = {
+  schema: objectOutput.schema,
+  render: (_args, value) => [{ type: 'text', text: renderSnapshot(value) }],
 };
 
 const pageId = { type: 'string', description: 'Page id from bidi_list_pages. Omit to use the last page the model touched.' };
@@ -17,7 +28,7 @@ const intent = { type: 'string', description: 'Why this operation is needed; the
 function tool(name, description, parameters, run, extra = {}) {
   return {
     name, description, parameters,
-    output: objectOutput,
+    output: extra.output || objectOutput,
     isConcurrencySafe: () => Boolean(extra.concurrent),
     leased: extra.leased !== false,
     run,
@@ -88,17 +99,19 @@ export function standardTools() {
       }, required: ['pageId'],
     }, async ({ browser, config }, args) => browser.snapshot({
       pageId: args.pageId, maxLines: args.maxLines || config.maxSnapshotLines, scope: args.scope,
-    }), { concurrent: true }),
+    }), { concurrent: true, output: snapshotOutput }),
 
-    tool('bidi_text', 'Read the page body text, capped. includeHidden also returns collapsed/display:none content (cloned DOM read), which innerText skips.', {
+    tool('bidi_text', 'Read the page body as Markdown by default (# headings, lists, links, code, tables) with a [meta]/[page] header; format:"text" returns plain innerText instead. includeHidden also reads collapsed/display:none content, which innerText skips.', {
       type: 'object', properties: {
         pageId, maxChars: { type: 'number' },
         includeHidden: { type: 'boolean', description: 'Include text inside collapsed or hidden sections.' },
+        format: { type: 'string', enum: ['markdown', 'text'], description: 'Body format: markdown (default) or plain text.' },
       }, required: ['pageId'],
     }, async ({ browser, config }, args) => browser.text({
       pageId: args.pageId, maxChars: args.maxChars || config.maxTextChars,
       includeHidden: Boolean(args.includeHidden),
-    }), { concurrent: true }),
+      format: args.format || 'markdown',
+    }), { concurrent: true, output: textOutput }),
 
     tool('bidi_find', 'Find elements across the DOM by text, role and/or CSS selector; returns refs with bounding boxes. Covers clickable divs and controls that a snapshot may omit.', {
       type: 'object', properties: {

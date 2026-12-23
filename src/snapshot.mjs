@@ -1,4 +1,5 @@
 // snapshot.mjs — page-side scripts for the snapshot / element-ref model.
+import { pageMarkdownInPage } from './page-markdown.mjs';
 // Refs live in the page realm (`window.__dshBidiRefs`) and carry a descriptor
 // (role, name, CSS path, last rect). At action time a detached ref is relocated
 // through that descriptor, so a framework re-render no longer forces a fresh
@@ -612,14 +613,26 @@ export function setValueExpression(uid, value, doc = '') {
  * `includeHidden` clones the body and reads it detached, which includes text
  * inside collapsed/`display:none` sections (innerText alone skips those).
  */
-export function textExpression(maxChars, { includeHidden = false } = {}) {
+export function textExpression(maxChars, { includeHidden = false, format = 'markdown' } = {}) {
   const limit = Number(maxChars) || 20000;
+  const hidden = includeHidden ? 'true' : 'false';
+  if (format === 'markdown') {
+    return `(() => {
+      const toMarkdown = ${pageMarkdownInPage.toString()};
+      const full = toMarkdown({ includeHidden: ${hidden} });
+      return JSON.stringify({
+        url: location.href, title: document.title, text: full.slice(0, ${limit}),
+        totalChars: full.length, truncated: full.length > ${limit},
+        source: 'markdown', format: 'markdown',
+      });
+    })()`;
+  }
   return `(() => {
     const root = document.body || document.documentElement;
     if (!root) return JSON.stringify({ url: location.href, title: document.title, text: '', source: 'none' });
     let text = '';
     let source = 'innerText';
-    if (${includeHidden ? 'true' : 'false'}) {
+    if (${hidden}) {
       const clone = root.cloneNode(true);
       for (const node of clone.querySelectorAll('script,style,noscript,template')) node.remove();
       try { text = clone.innerText || ''; } catch (error) { text = ''; }
@@ -629,7 +642,11 @@ export function textExpression(maxChars, { includeHidden = false } = {}) {
     } else {
       text = root.innerText || '';
     }
-    return JSON.stringify({ url: location.href, title: document.title, text: text.slice(0, ${limit}), source });
+    const full = String(text || '');
+    return JSON.stringify({
+      url: location.href, title: document.title, text: full.slice(0, ${limit}),
+      totalChars: full.length, truncated: full.length > ${limit}, source, format: 'text',
+    });
   })()`;
 }
 

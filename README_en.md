@@ -18,7 +18,7 @@ step by step.
 
 After install, DSH gains a set of browser tools. The agent can start Firefox, open a page,
 read its text, click and fill forms. A common flow such as open page → navigate → wait →
-screenshot can also be folded into a single `web_*` call, saving round trips.
+screenshot can also be folded into a single `web_*` call, saving round trips. Under PTC those `web_*` composite tools are hidden from that Agent's bindings; the model orchestrates `bidi_*` directly inside its `run_code` program instead.
 
 When the page changes, actions find their place again. Click and fill can target a CSS
 selector or visible text, so a snapshot is not always needed. There is also a self-check,
@@ -30,18 +30,20 @@ steady-DOM waits, same-origin iframe traversal and screenshots.
 | Snapshot targeting | Snapshots carry page references; after a re-render the target is found again by role and text |
 | Text/selector targeting | CSS selectors and visible text, including clickable areas a snapshot may miss |
 | Page summary | `bidi_state` gives focus, dialogs, loading, overlays and scroll without a screenshot |
+| Page text | `bidi_text` / `web_read` return Markdown by default (`[meta]` + `[page]` header; headings, lists, links, code blocks, tables); `format:"text"` falls back to plain `innerText` |
 | Self-check | Checks the port, session, per-page round trips, pending dialogs and downloads |
 | Upload / download | Straight through the protocol, no native file dialogs |
 | Page watches | Ask whether a page or selector changed, or wait until it does |
-| Composite tools | Optional multi-step wrappers; save calls outside PTC, while PTC can orchestrate directly |
+| Composite tools | Multi-step wrappers visible only to native Agents; hidden under PTC so programs orchestrate `bidi_*` directly |
+| Batch navigation | `web_act` stops on navigation, a new tab or a dialog by default and returns `next`; `stopOnNavigation: false` waits for the destination and continues the remaining steps (dialogs still stop) |
 | Multiple sessions | Page leases share one page across sessions without stepping on each other |
 
 Tools come in two groups, `bidi_*` and `web_*`. The default `core` profile registers the
-common tools.
+common tools; PTC Agents see only the `bidi_*` program bindings while native Agents keep the full direct tool set.
 
 ## Install
 
-Supports DSH `0.3.0-rc.1` and later `0.3.x` releases as well as `0.4.0-alpha.1`: `engines.dsh` is `^0.3.0-rc.1 || ^0.4.0-alpha.1`, and the row settings page implements both the 0.3 full-page contract and the 0.4 `summary` / `page` view contract.
+Supports DSH `0.3.0-rc.1` and later `0.3.x` releases as well as `0.4.0-alpha.1`: `engines.dsh` is `^0.3.0-rc.1 || ^0.4.0-alpha.1`, and the row settings page implements both the 0.3 full-page contract and the 0.4 `summary` / `page` view contract. PTC detection uses the Agent-scoped `tools.getAll(agent)` / `tools.restrict` APIs; older hosts without scoped restrictions keep every tool visible instead of failing to load.
 
 **Prerequisite:** a machine with Firefox, or the plugin can install one for you.
 

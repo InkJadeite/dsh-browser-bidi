@@ -45,6 +45,11 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>ACTIONS</t
   &lt;input id='iq' placeholder='iframe-input'&gt;
   &lt;select id='is'&gt;&lt;option value='a'&gt;A&lt;/option&gt;&lt;option value='b'&gt;B&lt;/option&gt;&lt;/select&gt;
   &lt;script&gt;document.getElementById('in').onclick=function(){document.getElementById('iout').textContent='IFRAME-CLICKED'};&lt;/script&gt;&lt;/body&gt;"></iframe>
+<h2 id="md-h">Markdown Section</h2>
+<p>markdown <strong>bold</strong> and <a id="md-link" href="/next">md link</a></p>
+<ul><li>md-one</li><li>md-two</li></ul>
+<pre><code class="language-js">const answer = 42;</code></pre>
+<table><tr><th>Key</th><th>Val</th></tr><tr><td>a</td><td>1</td></tr></table>
 <div id="pad">pad</div>
 <script>
   let adds = 0;
@@ -208,6 +213,14 @@ async function main() {
     const hiddenText = await browser.text({ pageId, includeHidden: true });
     check('innerText skips hidden content', !visibleText.text.includes('HIDDEN-SECRET-42'));
     check('includeHidden reads collapsed content', hiddenText.text.includes('HIDDEN-SECRET-42'), hiddenText.source);
+    const markdown = await browser.text({ pageId });
+    check('text returns markdown structure', markdown.format === 'markdown' && markdown.source === 'markdown'
+      && markdown.text.includes('## Markdown Section') && markdown.text.includes('**bold**')
+      && markdown.text.includes('[md link](http') && markdown.text.includes('- md-one')
+      && markdown.text.includes('```js') && markdown.text.includes('| Key | Val |'), markdown.text.slice(0, 160));
+    const plain = await browser.text({ pageId, format: 'text' });
+    check('format text keeps innerText', plain.format === 'text' && plain.text.includes('Markdown Section')
+      && !plain.text.includes('**bold**'));
 
     // Async exceptions surface with their message instead of collapsing to null.
     let asyncError = '';
@@ -345,6 +358,23 @@ async function main() {
       followed.followed === true && followed.newPage === false
       && followed.pageId === pageId && followed.title === 'NEXT',
       JSON.stringify({ followed: followed.followed, title: followed.title, url: followed.url }));
+
+    // Continue a batch on the destination document when the caller opts out of stopping.
+    const continued = await act.run({ browser, config, gate, exec: {} }, {
+      pageId,
+      actions: [
+        { op: 'click', text: 'back' },
+        { op: 'eval', expression: 'document.title' },
+        { op: 'fill', selector: '#q', value: 'after-nav' },
+      ],
+      stopOnNavigation: false,
+    });
+    const filledAfterNav = await browser.evaluateOn(pageId, "document.getElementById('q').value");
+    check('web_act stopOnNavigation:false continues on destination',
+      continued.ok === true && continued.pageId === pageId && continued.steps.length === 3
+      && continued.steps[1].result.value === 'ACTIONS' && continued.navigations?.length === 1
+      && continued.navigations[0].reason === 'navigation' && filledAfterNav === 'after-nav',
+      JSON.stringify({ pageId: continued.pageId, stopped: continued.stopped, nav: continued.navigations, filledAfterNav }));
 
     // Doctor round-trip.
     const doctor = await browser.doctor();
