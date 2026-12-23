@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
     const zh = {
       title: 'Bidi 浏览器控制',
       intro: '这些值实时生效：连接参数在下次连接时使用，租约设置在下一次工具调用时生效。上传、下载与截图落盘都受 DSH 文件沙箱约束。',
+      summary: '用 Firefox 浏览网页、引用页面元素，并在右侧栏实时查看与接管。',
       browserSection: '浏览器',
       runStatus: '运行状态',
       notRunning: '未运行',
@@ -129,6 +130,7 @@ window.__ModuleLoader__.load({
     const en = {
       title: 'Bidi browser control',
       intro: 'Values apply live: connection settings on the next connect, lease settings on the next tool call. Uploads, downloads and screenshot saves follow the DSH file sandbox.',
+      summary: 'Browse with Firefox, reference page elements, and watch or take over from the right sidebar.',
       browserSection: 'Browser',
       runStatus: 'Status',
       notRunning: 'Not running',
@@ -917,6 +919,7 @@ window.__ModuleLoader__.load({
     function SettingsPage(props) {
       const t = props.t;
       const form = props.form;
+      const showTitle = props.showTitle !== false;
       const snap = useForm(form);
       const [draft, setDraft] = React.useState({});
       const [busy, setBusy] = React.useState(null);
@@ -1127,7 +1130,7 @@ window.__ModuleLoader__.load({
       };
 
       return h('div', { style: S.page },
-        h('div', { style: S.title }, t('title')),
+        showTitle && h('div', { style: S.title }, t('title')),
         h('div', { style: S.intro }, t('intro')),
         h('div', { style: S.status },
           `${t('status')}: ${snap.status} · ${t('revision')} ${snap.revision ?? '-'} · ${snap.writable ? '' : t('readonly')}`),
@@ -1187,6 +1190,21 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * DSH 0.4 renders a row's configuration twice: a one-line `summary` inside
+     * the row description, and the full `page` with its own form. Older hosts
+     * register the same component without a `view` and always expect the page.
+     * The page keeps using the shared ConfigForm bound at registration time;
+     * 0.4's `props.form` is only a snapshot/`mutate` view of that same form.
+     */
+    function renderSettingsEntry(props, form, t) {
+      const translate = typeof props?.t === 'function' ? props.t : t;
+      if (props?.view === 'summary') return translate('summary');
+      // The 0.4 row page already draws the title and technical identity above us.
+      const showTitle = props?.view === 'page' ? false : true;
+      return h(SettingsPage, { ...props, form, t: translate, showTitle });
+    }
+
     return {
       inject: ['slots', 'locale', 'configForms'],
       apply(ctx) {
@@ -1198,7 +1216,7 @@ window.__ModuleLoader__.load({
             name: 'plugins.row.config',
             key: ROW_KEY,
             locale: NS,
-          }, (props) => h(SettingsPage, { ...props, form, t: props.t || t }))), 'browser-bidi: settings page');
+          }, (props) => renderSettingsEntry(props, form, t))), 'browser-bidi: settings page');
         }
 
         // A reference chip needs a registered source with a codec, otherwise

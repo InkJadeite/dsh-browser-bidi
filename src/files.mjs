@@ -200,8 +200,3 @@ export class FileGate {
     return resolved;
   }
 }
-
-/** Build the gate from the plugin context. */
-export function createFileGate({ ctx, logger }) {
-  return new FileGate({ ctx, logger });
-}
