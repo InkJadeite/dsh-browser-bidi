@@ -52,7 +52,7 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 变化回执分三类：
 
 - **导航**：同页 URL/title 变化由中间层附 `pageChanged`；新 tab 由 `navigation.newPageId` / `stopped` 返回。
-- **弹窗**：`browsingContext.userPromptOpened` 进入活动缓冲，并作为 `changes: [{kind:"dialog", ...}]` 附在结果上；弹窗会阻塞页面，模型应调 `bidi_dialog`。`web_act` 遇到弹窗直接停止。
+- **弹窗**：`browsingContext.userPromptOpened` 进入活动缓冲，并作为 `changes: [{kind:"dialog", ...}]` 附在结果上；弹窗会阻塞页面，模型应调 `bidi_dialog`。原生 prompt 打开后会保持到显式处理（BiDi 会话采用忽略未处理弹窗的策略，pointer/key/wheel 输入在弹窗出现时立即返回，不会因为阻塞命令拖到超时）；弹窗挂起期间除 `bidi_dialog`、事件/诊断/列表/租约等安全工具外的页面操作会明确提示先处理弹窗；`userPromptClosed` 会同步清理挂起状态。`web_act` 遇到弹窗停止。
 - **下载**：开始/结束作为非阻断的 `changes: [{kind:"download", status, text, url}]` 附在结果上，`web_act` 的 `downloads` 也会累积；需要等落盘用 `bidi_download action=wait`。
 
 内容变化但如果 URL/title 不变（纯 SPA 重渲染）不会自动阻断，也不在 `changes` 里；动作类工具的 `pageDiff.content` 会给出前后各 120 字的正文摘录，更细的观察用 `bidi_watch`、`bidi_state` 或 `bidi_text`。
@@ -65,6 +65,7 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 
 - `bidi_text` 与 `web_read` 默认返回 Markdown：`[meta]` 列出 `pageId / url / title / chars / format / source`（截断时追加 `totalChars` 与 `truncated: true`，隐藏读取追加 `includeHidden: true`），`[page]` 后是正文——文档标题补成一级标题（避免与页面首个 H1 重复）、`##` 标题、无序/有序嵌套列表、带绝对地址的链接、引用、围栏代码块和 GFM 表格。`format: "text"` 退回旧 `innerText`（`web_read` 同样支持）；`source` 标明 `markdown` / `innerText` / 克隆读取方式。`includeHidden: true` 在 Markdown 下也会读取折叠/`display:none` 内容。
   渲染层把正文直接铺开而不是塞进 JSON 字符串：规范值仍是结构化对象（PTC 程序可直接读取 `text`、`chars`、`format` 等字段），原生工具与 PTC 的 `inspect` 看到的是 `[meta]/[page]` 文本；`web_read` 另带 `[links]`。`web_open` / `web_act` 结果里嵌套的正文对象也按同样格式展开；`bidi_snapshot` 用 `[meta]` + `[tree]` 输出快照行。
+- `bidi_state` 与 `bidi_find` 也改用紧凑可读渲染：前者是 `[meta]` 后的逐行状态（ready/viewport/scroll/focus/dialogs/loading/overlays/topElement），后者是每匹配一行的 `uid role tag selector "name" @x,y wxh`；坐标取整、`find` 的 `name` 与 `text` 相同时不再重复展示（规范值仍保留完整 `text` 与 `rect`）。工具 schema 的重复参数说明同步压缩。
 - `bidi_text` 默认会跳过折叠/`display:none` 的内容；`includeHidden: true` 会把它们一起纳入（返回 `source` 说明来源）。
 - 快照不再为可交互元素重复输出子文本：`[e1] link "首页"` 之后不会再跟一行 `text "首页"`。非交互容器下的文本仍然保留，用于理解结构。多个内联文本片段会以空格连接，例如 `[e34] link "预览 下载 重命名 编辑 删除"`，不再拆成五行。
 - `bidi_eval_script` 默认 `awaitPromise: true`；同步或异步抛出的异常会带上消息、调用栈和表达式片段，不再折叠成 `null`。

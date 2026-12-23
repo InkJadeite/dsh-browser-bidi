@@ -10,6 +10,7 @@ const BASE_EVENTS = [
   'network.beforeRequestSent',
   'network.responseCompleted',
   'browsingContext.userPromptOpened',
+  'browsingContext.userPromptClosed',
   'browsingContext.contextCreated',
   'browsingContext.contextDestroyed',
 ];
@@ -62,7 +63,17 @@ export class BiDiClient extends EventEmitter {
       ws.addEventListener('message', (event) => this.#onMessage(event.data));
       ws.addEventListener('close', () => { this.#closed = true; this.#failAll(new BiDiError('BiDi connection closed', 'CLOSED')); this.emit('close'); });
     });
-    const session = await this.send('session.new', { capabilities: {} });
+    let session;
+    try {
+      // Keep page dialogs open while the agent inspects state or handles them
+      // explicitly; Firefox's default would dismiss the prompt on the next command.
+      session = await this.send('session.new', {
+        capabilities: { alwaysMatch: { unhandledPromptBehavior: 'ignore' } },
+      });
+    } catch (error) {
+      if (!/capabilit|unhandled|invalid argument|unknown/i.test(String(error.message))) throw error;
+      session = await this.send('session.new', { capabilities: {} });
+    }
     this.capabilities = session?.capabilities ?? {};
     try {
       await this.send('session.subscribe', { events: SUBSCRIBE_EVENTS });
