@@ -167,6 +167,11 @@ export class BrowserManager {
     return isPortOpen(this.getConfig().debugPort);
   }
 
+  /** Whether a native page dialog is still pending for this page (or any page). */
+  hasPendingDialog(pageId) {
+    return this.#dialogs.some((item) => !pageId || item.context === pageId);
+  }
+
   /**
    * Launch or reuse Firefox in the requested mode. A running instance in the
    * other mode is replaced only when `restart` is set, because killing a window
@@ -391,6 +396,12 @@ export class BrowserManager {
         kind: 'dialog', pageId: params.context, type: params.type,
         text: params.message ?? '', at: params.timestamp ?? Date.now(),
       });
+    } else if (method === 'browsingContext.userPromptClosed') {
+      this.#dialogs = this.#dialogs.filter((item) => item.context !== params.context);
+      this.#pushActivity({
+        kind: 'dialogClosed', pageId: params.context, accepted: Boolean(params.accepted),
+        at: params.timestamp ?? Date.now(),
+      });
     } else if (method === 'browsingContext.contextCreated') {
       // Child frames also emit contextCreated; only top-level pages are tabs.
       if (!params.parent) {
@@ -486,8 +497,14 @@ export class BrowserManager {
       this.#refDoc.delete(id);
     }
     await Promise.all([...this.#pages.values()].map(async (page) => {
+      if (this.hasPendingDialog(page.id)) return;
       try {
-        page.title = String(await this.evaluateOn(page.id, titleExpression()) ?? '');
+        const raw = await this.evaluateOn(page.id,
+          'JSON.stringify({ title: document.title, href: location.href })',
+          { awaitPromise: false, track: false });
+        const info = JSON.parse(String(raw || '{}'));
+        if (typeof info.title === 'string') page.title = info.title;
+        if (typeof info.href === 'string' && info.href) page.url = info.href;
       } catch { /* page may be racing navigation */ }
     }));
     return this.listPages();
@@ -715,7 +732,14 @@ export class BrowserManager {
     let parsed;
     try { parsed = JSON.parse(String(raw)); } catch { parsed = { matches: [] }; }
     if (parsed.error) throw new Error(`find failed: ${parsed.error}`);
-    const matches = Array.isArray(parsed.matches) ? parsed.matches : [];
+    const roundRect = (rect) => rect ? {
+      x: Math.round(Number(rect.x) || 0), y: Math.round(Number(rect.y) || 0),
+      width: Math.round(Number(rect.width) || 0), height: Math.round(Number(rect.height) || 0),
+    } : rect;
+    const matches = (Array.isArray(parsed.matches) ? parsed.matches : []).map((match) => ({
+      uid: match.uid, role: match.role, name: match.name, tag: match.tag,
+      selector: match.selector, rect: roundRect(match.rect), text: match.text,
+    }));
     const entries = {};
     for (const match of matches) {
       entries[match.uid] = {
@@ -875,14 +899,31 @@ export class BrowserManager {
     return this.locate({ pageId, uid });
   }
 
-  /** Give a freshly created tab a moment to commit its first URL. */
-  async #settleNewPage(pageId, timeoutMs = 600) {
+  /** Give a freshly created tab or window time to commit and become evaluable. */
+  async #settleNewPage(pageId, timeoutMs = 1500) {
     const deadline = Date.now() + timeoutMs;
     let page = null;
     for (;;) {
       await this.refreshPages().catch(() => {});
       page = this.#pages.get(pageId) || null;
-      if (page?.url && page.url !== 'about:blank') return page;
+      try {
+        const raw = await this.evaluateOn(pageId,
+          'JSON.stringify({ ready: document.readyState, href: location.href, title: document.title, '
+          + 'hasContent: Boolean(document.body && document.body.childNodes.length > 0) })',
+          { awaitPromise: false, track: false });
+        const info = JSON.parse(String(raw || '{}'));
+        if (page) {
+          if (typeof info.href === 'string' && info.href) page.url = info.href;
+          if (typeof info.title === 'string') page.title = info.title;
+          const ready = info.ready === 'complete' || info.ready === 'interactive';
+          const navigatedOrFilled = (page.url && page.url !== 'about:blank')
+            || info.href !== 'about:blank' || Boolean(info.title) || Boolean(info.hasContent);
+          if (ready && navigatedOrFilled) {
+            try { await this.waitStable({ pageId, quietMs: 100, timeoutMs: 400 }); } catch { /* best effort */ }
+            return page;
+          }
+        }
+      } catch { /* the new window may still be initializing */ }
       if (Date.now() >= deadline) return page;
       await sleep(80);
     }
@@ -962,6 +1003,33 @@ export class BrowserManager {
     }
   }
 
+  /**
+   * Send an input action batch but return as soon as it opens a native dialog.
+   * The pending input command settles once the dialog is handled; waiting for
+   * it here would time out while the prompt is still open.
+   */
+  async #sendInput(pageId, actions) {
+    let listener;
+    const client = this.#client;
+    const opened = new Promise((resolve) => {
+      listener = (event) => {
+        if (event?.method === 'browsingContext.userPromptOpened'
+          && event.params?.context === pageId) resolve(event.params);
+      };
+      client.on('event', listener);
+    });
+    const request = client.send('input.performActions', { context: pageId, actions });
+    request.catch(() => {});
+    try {
+      return await Promise.race([
+        request.then((value) => ({ done: true, value })),
+        opened.then((params) => ({ done: false, dialog: params })),
+      ]);
+    } finally {
+      client.off('event', listener);
+    }
+  }
+
   async click({
     pageId, uid, selector, text, role, index = 0, x, y,
     button = 'left', clickCount = 1, delayMs = 40, pointer = 'mouse',
@@ -1001,15 +1069,12 @@ export class BrowserManager {
       if (indexStep < count - 1) actions.push({ type: 'pause', duration: 30 });
     }
     const navigationSince = Date.now();
-    await this.#client.send('input.performActions', {
-      context: pageId,
-      actions: [{
-        type: 'pointer',
-        id: pointerType === 'touch' ? 'touch' : 'mouse',
-        parameters: { pointerType },
-        actions,
-      }],
-    });
+    await this.#sendInput(pageId, [{
+      type: 'pointer',
+      id: pointerType === 'touch' ? 'touch' : 'mouse',
+      parameters: { pointerType },
+      actions,
+    }]);
     await sleep(40);
     const navigation = waitForNavigation !== false
       ? await this.waitForNavigation({ pageId, since: navigationSince, timeoutMs: navigationTimeoutMs })
@@ -1046,23 +1111,18 @@ export class BrowserManager {
     }
     if (content.length <= 200) {
       // Select existing content first, so fill replaces instead of appending.
-      await this.#client.send('input.performActions', {
-        context: pageId,
-        actions: [{
-          type: 'key', id: 'keyboard',
-          actions: [
-            { type: 'keyDown', value: KEY_SPECIAL.ctrl },
-            { type: 'keyDown', value: 'a' },
-            { type: 'keyUp', value: 'a' },
-            { type: 'keyUp', value: KEY_SPECIAL.ctrl },
-          ],
-        }],
-      });
+      await this.#sendInput(pageId, [{
+        type: 'key', id: 'keyboard',
+        actions: [
+          { type: 'keyDown', value: KEY_SPECIAL.ctrl },
+          { type: 'keyDown', value: 'a' },
+          { type: 'keyUp', value: 'a' },
+          { type: 'keyUp', value: KEY_SPECIAL.ctrl },
+        ],
+      }]);
       const keys = [];
       for (const char of content) keys.push({ type: 'keyDown', value: char }, { type: 'keyUp', value: char });
-      await this.#client.send('input.performActions', {
-        context: pageId, actions: [{ type: 'key', id: 'keyboard', actions: keys }],
-      });
+      await this.#sendInput(pageId, [{ type: 'key', id: 'keyboard', actions: keys }]);
     } else {
       const setRaw = await this.evaluateOn(pageId, setValueExpression(target.uid, content, doc));
       let setResult;
@@ -1100,9 +1160,7 @@ export class BrowserManager {
       ...downKeys.map((value) => ({ type: 'keyDown', value })),
       ...upKeys.map((value) => ({ type: 'keyUp', value })),
     ];
-    await this.#client.send('input.performActions', {
-      context: pageId, actions: [{ type: 'key', id: 'keyboard', actions }],
-    });
+    await this.#sendInput(pageId, [{ type: 'key', id: 'keyboard', actions }]);
   }
 
   async press({ pageId, key, uid, selector, text, role, index = 0, expectName = '', expectRole = '' }) {
@@ -1150,13 +1208,10 @@ export class BrowserManager {
       px = target.rect.x + target.rect.width / 2;
       py = target.rect.y + target.rect.height / 2;
     }
-    await this.#client.send('input.performActions', {
-      context: pageId,
-      actions: [{
-        type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
-        actions: [{ type: 'pointerMove', x: px, y: py, origin: 'viewport' }],
-      }],
-    });
+    await this.#sendInput(pageId, [{
+      type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
+      actions: [{ type: 'pointerMove', x: px, y: py, origin: 'viewport' }],
+    }]);
     return {
       hovered: true, pageId, uid: target?.uid ?? null, x: px, y: py,
       relocated: Boolean(target?.relocated),
@@ -1196,16 +1251,13 @@ export class BrowserManager {
     this.page(pageId);
     const px = Math.max(0, Number(x) || 0);
     const py = Math.max(0, Number(y) || 0);
-    await this.#client.send('input.performActions', {
-      context: pageId,
+    await this.#sendInput(pageId, [{
+      type: 'wheel', id: 'wheel',
       actions: [{
-        type: 'wheel', id: 'wheel',
-        actions: [{
-          type: 'scroll', x: px, y: py, origin: 'viewport',
-          deltaX: Number(dx) || 0, deltaY: Number(dy) || 0,
-        }],
+        type: 'scroll', x: px, y: py, origin: 'viewport',
+        deltaX: Number(dx) || 0, deltaY: Number(dy) || 0,
       }],
-    });
+    }]);
     return { wheeled: true, pageId, x: px, y: py, dx: Number(dx) || 0, dy: Number(dy) || 0 };
   }
 
@@ -1225,9 +1277,7 @@ export class BrowserManager {
         actions.push({ type: 'keyDown', value: char }, { type: 'keyUp', value: char });
       }
     }
-    await this.#client.send('input.performActions', {
-      context: pageId, actions: [{ type: 'key', id: 'keyboard', actions }],
-    });
+    await this.#sendInput(pageId, [{ type: 'key', id: 'keyboard', actions }]);
     return { typed: value.length, pageId };
   }
 
@@ -1325,6 +1375,12 @@ export class BrowserManager {
     let parsed;
     try { parsed = JSON.parse(String(raw)); } catch { parsed = {}; }
     this.#rememberPage(pageId, parsed);
+    const roundRect = (rect) => rect ? {
+      x: Math.round(Number(rect.x) || 0), y: Math.round(Number(rect.y) || 0),
+      width: Math.round(Number(rect.width) || 0), height: Math.round(Number(rect.height) || 0),
+    } : rect;
+    if (parsed.focus?.rect) parsed.focus.rect = roundRect(parsed.focus.rect);
+    if (parsed.topElement?.rect) parsed.topElement.rect = roundRect(parsed.topElement.rect);
     return { pageId, ...parsed };
   }
 
@@ -1347,6 +1403,10 @@ export class BrowserManager {
         add('page tree', false, error.message);
       }
       for (const page of pages.slice(0, 3)) {
+        if (this.hasPendingDialog(page.id)) {
+          add(`page ${page.id}`, true, 'pending dialog; skipped round-trip');
+          continue;
+        }
         if (/^(about|chrome|resource):/i.test(String(page.url || ''))) {
           add(`page ${page.id}`, true, `skipped browser-internal page · ${page.url}`);
           continue;

@@ -11,10 +11,14 @@ import { captcha, stall, verify } from './decisions.mjs';
 
 const PAGE_DIFF_TOOLS = new Set([
   'bidi_click', 'bidi_fill', 'bidi_press', 'bidi_navigate',
-  'bidi_select', 'bidi_check', 'bidi_dialog', 'bidi_upload', 'web_act',
+  'bidi_select', 'bidi_check', 'bidi_upload', 'web_act',
 ]);
 const NAVIGATION_REPORTING = ['bidi_navigate', 'bidi_open_page', 'web_open', 'web_follow'];
 const CHANGE_NOTICE_EXEMPT = ['bidi_events', 'bidi_download', 'web_act'];
+const DIALOG_SAFE_TOOLS = new Set([
+  'bidi_dialog', 'bidi_events', 'bidi_doctor', 'bidi_status', 'bidi_list_pages',
+  'bidi_lease', 'bidi_close', 'bidi_close_page', 'bidi_download', 'bidi_console', 'bidi_network',
+]);
 
 /** Stable owner key for leases and recent-call history. */
 export function ownerOf(exec) {
@@ -95,7 +99,15 @@ export class Pipeline {
    * retries against a document that is already gone.
    */
   async #observe({ def, pageId, diffPage, beforeSignature, canDiff, before, started, value }) {
-    const afterSignature = beforeSignature && canDiff
+    const collectsChanges = Boolean(pageId) && !CHANGE_NOTICE_EXEMPT.includes(def.name);
+    const events = collectsChanges && typeof this.browser.activity === 'function'
+      ? this.browser.activity({ since: started, limit: 50 }).events
+      : [];
+    const dialogOpen = Boolean(value?.navigation?.dialog)
+      || value?.stopped?.reason === 'dialog'
+      || events.some((event) => event.kind === 'dialog');
+    // Evaluating while a native prompt is open can dismiss or hang behind it.
+    const afterSignature = beforeSignature && canDiff && !dialogOpen
       ? await this.browser.pageSignature(diffPage)
       : null;
     const pageDiff = afterSignature ? diffSignatures(beforeSignature, afterSignature) : null;
@@ -108,10 +120,7 @@ export class Pipeline {
       ? { from: { url: before.url, title: before.title }, to: { url: after.url, title: after.title } }
       : null;
     const changes = [];
-    if (pageId && !CHANGE_NOTICE_EXEMPT.includes(def.name)) {
-      const events = typeof this.browser.activity === 'function'
-        ? this.browser.activity({ since: started, limit: 50 }).events
-        : [];
+    if (collectsChanges) {
       for (const event of events) {
         if (event.kind === 'dialog') {
           if (value?.navigation?.dialog) continue;
@@ -190,6 +199,10 @@ export class Pipeline {
     const before = this.#pageInfo(pageId);
     const started = Date.now();
     this.#stats.calls += 1;
+    if (pageId && typeof this.browser.hasPendingDialog === 'function'
+      && this.browser.hasPendingDialog(pageId) && !DIALOG_SAFE_TOOLS.has(def.name)) {
+      throw new Error(`a dialog is blocking page ${pageId}; call bidi_dialog (accept true or false) first`);
+    }
     const diffPage = PAGE_DIFF_TOOLS.has(def.name)
       ? (pageId || this.browser.lastPageId || null)
       : null;

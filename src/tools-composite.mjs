@@ -21,7 +21,7 @@ const compositeOutput = {
   render: (_args, value) => [{ type: 'text', text: renderComposite(value) }],
 };
 
-const pageId = { type: 'string', description: 'Page id from bidi_list_pages.' };
+const pageId = { type: 'string', description: 'Page id; omit for the last touched page.' };
 
 /** Target hint shared by every action op. */
 function targetOf(pageIdValue, action) {

@@ -7,7 +7,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BrowserManager } from '../src/browser.mjs';
+import { LeaseStore } from '../src/leases.mjs';
+import { Pipeline } from '../src/pipeline.mjs';
 import { compositeTools } from '../src/tools-composite.mjs';
+import { standardTools } from '../src/tools-standard.mjs';
 
 const PORT = Number(process.env.SMOKE_ACTION_HTTP_PORT || 8801);
 const DEBUG_PORT = Number(process.env.SMOKE_ACTION_DEBUG_PORT || 9345);
@@ -33,6 +36,8 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>ACTIONS</t
 <div class="row"><div id="coord" style="display:inline-block;padding:8px;background:#ddd">坐标点我</div><span id="coord-out">coord:0</span></div>
 <div class="row"><div id="touch" style="display:inline-block;padding:8px;background:#cde">触摸区域</div><span id="touch-out">touch:none</span></div>
 <div class="row"><a id="next" href="/next">下一页</a> <a id="newtab" href="/next" target="_blank">新标签</a></div>
+<div class="row"><button id="dlg-btn" onclick="alert('SMOKE-DIALOG')">Open alert</button>
+<button id="popup-btn" onclick="const w=window.open('about:blank','smoke-popup','width=320,height=200');w.document.write('<!doctype html><title>POPUP</title><h1>popup content</h1>');w.document.close();">Open window</button></div>
 <div class="row">
   <select id="sel"><option value="bj">北京</option><option value="sh">上海</option></select>
   <label><input type="checkbox" id="cb"> 同意</label>
@@ -375,6 +380,37 @@ async function main() {
       && continued.steps[1].result.value === 'ACTIONS' && continued.navigations?.length === 1
       && continued.navigations[0].reason === 'navigation' && filledAfterNav === 'after-nav',
       JSON.stringify({ pageId: continued.pageId, stopped: continued.stopped, nav: continued.navigations, filledAfterNav }));
+
+    // Dialog lifecycle through the real pipeline: an alert must stay open for bidi_dialog.
+    const rawTools = new Map(standardTools().map((def) => [def.name, def]));
+    const pipeline = new Pipeline({
+      getConfig: () => config,
+      judge: { enabled: () => false, minConfidence: () => 0.8, ask: async () => null },
+      browser,
+      leases: new LeaseStore({ getConfig: () => config }),
+      gate,
+      logger: { warn() {}, debug() {} },
+    });
+    const exec = { agent: { session: { id: 'smoke-dialog' } }, signal: new AbortController().signal };
+    const dialogClick = await pipeline.run(rawTools.get('bidi_click'), { pageId, text: 'Open alert' }, exec);
+    check('pipeline click reports an open alert', dialogClick.navigation?.dialog?.type === 'alert'
+      && dialogClick.navigation.dialog.text === 'SMOKE-DIALOG', JSON.stringify(dialogClick.navigation));
+    let blockedByDialog = '';
+    try { await pipeline.run(rawTools.get('bidi_state'), { pageId }, exec); } catch (error) { blockedByDialog = error.message; }
+    check('pipeline blocks tools while a dialog is open', /bidi_dialog/.test(blockedByDialog), blockedByDialog);
+    const handledDialog = await pipeline.run(rawTools.get('bidi_dialog'), { pageId, accept: true }, exec);
+    check('pipeline bidi_dialog handles the alert', handledDialog.accepted === true && handledDialog.message === 'SMOKE-DIALOG', JSON.stringify(handledDialog));
+
+    // JS window popup: evaluate immediately after the click that opened it.
+    const popupClick = await pipeline.run(rawTools.get('bidi_click'), { pageId, text: 'Open window' }, exec);
+    const popupId = popupClick.navigation?.newPageId;
+    check('pipeline click reports the new popup window', Boolean(popupId), JSON.stringify(popupClick.navigation));
+    if (popupId) {
+      let popupTitle = '';
+      try { popupTitle = String(await browser.evaluateOn(popupId, 'document.title')); } catch (error) { popupTitle = 'ERR:' + error.message; }
+      check('new popup window is immediately evaluable', popupTitle === 'POPUP', popupTitle);
+      await browser.closePage(popupId);
+    }
 
     // Doctor round-trip.
     const doctor = await browser.doctor();

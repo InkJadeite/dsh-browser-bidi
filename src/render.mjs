@@ -63,3 +63,72 @@ export function renderSnapshot(value) {
   const lines = Array.isArray(value.lines) ? value.lines : [];
   return [...meta, '[tree]', ...lines].join('\n');
 }
+
+function rectText(rect) {
+  if (!rect || typeof rect !== 'object') return '';
+  return `@${Math.round(Number(rect.x) || 0)},${Math.round(Number(rect.y) || 0)} `
+    + `${Math.round(Number(rect.width) || 0)}x${Math.round(Number(rect.height) || 0)}`;
+}
+
+function elementLine(el) {
+  if (!el || typeof el !== 'object') return '';
+  const tag = String(el.tag || '').toLowerCase();
+  const role = el.role && String(el.role).toLowerCase() !== tag ? `${el.role} ` : '';
+  const name = oneLine(el.name).slice(0, 140);
+  const id = el.id ? ` #${el.id}` : '';
+  const rect = el.rect ? ` ${rectText(el.rect)}` : '';
+  return `${role}${tag}${id}${name ? ` "${name}"` : ''}${rect}`.trim();
+}
+
+function listLine(items) {
+  if (!Array.isArray(items) || items.length === 0) return 'none';
+  return items.slice(0, 12).map((item) => {
+    if (typeof item === 'string') return oneLine(item);
+    if (item && typeof item === 'object') return oneLine(item.name || item.text || item.tag || JSON.stringify(item));
+    return String(item);
+  }).join('; ');
+}
+
+/** Render bidi_state as scannable key lines instead of pretty-printed JSON. */
+export function renderState(value) {
+  if (!value || typeof value !== 'object') return String(value ?? '');
+  const out = ['[meta]'];
+  if (value.pageId) out.push(`pageId: ${value.pageId}`);
+  if (value.url) out.push(`url: ${oneLine(value.url)}`);
+  out.push(`title: ${oneLine(value.title)}`);
+  out.push(`ready: ${value.readyState ?? 'unknown'}`);
+  if (value.viewport) out.push(`viewport: ${value.viewport.width}x${value.viewport.height} dpr=${value.viewport.dpr}`);
+  if (value.scroll) {
+    const s = value.scroll;
+    out.push(`scroll: x=${Math.round(Number(s.x) || 0)} y=${Math.round(Number(s.y) || 0)} `
+      + `doc=${Math.round(Number(s.docWidth) || 0)}x${Math.round(Number(s.docHeight) || 0)}${s.atBottom ? ' atBottom' : ''}`);
+  }
+  out.push(`focus: ${value.focus ? elementLine(value.focus) : 'none'}`);
+  out.push(`dialogs: ${listLine(value.dialogs)}`);
+  out.push(`loading: ${listLine(value.loading)}`);
+  out.push(`overlays: ${listLine(value.overlays)}`);
+  out.push(`topElement: ${value.topElement ? elementLine(value.topElement) : 'none'}`);
+  if (value.textLength !== undefined) out.push(`textLength: ${value.textLength}`);
+  return out.join('\n');
+}
+
+/** Render bidi_find matches as compact ref lines instead of nested JSON. */
+export function renderFind(value) {
+  if (!value || typeof value !== 'object') return String(value ?? '');
+  const matches = Array.isArray(value.matches) ? value.matches : [];
+  const out = ['[meta]'];
+  if (value.pageId) out.push(`pageId: ${value.pageId}`);
+  out.push(`matches: ${value.count ?? matches.length}`);
+  out.push('[matches]');
+  for (const match of matches) {
+    const tag = String(match.tag || '').toLowerCase();
+    const role = match.role && String(match.role).toLowerCase() !== tag ? `${match.role} ` : '';
+    const selector = match.selector ? ` ${match.selector}` : '';
+    const name = oneLine(match.name).slice(0, 160);
+    const rect = match.rect ? ` ${rectText(match.rect)}` : '';
+    const extra = match.text && match.text !== match.name ? ` — ${oneLine(match.text).slice(0, 120)}` : '';
+    out.push(`${match.uid} ${role}${tag}${selector}${name ? ` "${name}"` : ''}${rect}${extra}`);
+  }
+  if (!matches.length) out.push('(no matches)');
+  return out.join('\n');
+}

@@ -247,3 +247,50 @@ test('a modal on screen gets a verification verdict, a clean page does not', asy
   const plain = await clean.run(def, { pageId: 'p1' }, execFor('a'));
   assert.equal(plain.captcha, undefined);
 });
+
+test('a dialog-opening click skips the after-signature page evaluation', async () => {
+  let signatures = 0;
+  const browser = {
+    listPages: () => ({ pages: [{ id: 'p1', url: 'https://example.test/', title: 'Example' }] }),
+    lastPageId: 'p1',
+    pageSignature: async () => {
+      signatures += 1;
+      return { url: 'https://example.test/', title: 'Example', dialogs: [] };
+    },
+    activity: () => ({ events: [{ kind: 'dialog', pageId: 'p1', type: 'alert', text: 'hi', at: Date.now() }] }),
+  };
+  const pipeline = makePipeline(baseConfig, { browser });
+  const def = {
+    name: 'bidi_click', leased: false,
+    parameters: { type: 'object', properties: { pageId: { type: 'string' } } },
+    run: async () => ({
+      clicked: true,
+      navigation: { navigated: false, dialog: { type: 'alert', text: 'hi' } },
+    }),
+  };
+  const result = await pipeline.run(def, { pageId: 'p1', text: 'Open dialog' }, execFor('a'));
+  assert.equal(signatures, 1);
+  assert.equal(result.navigation.dialog.type, 'alert');
+  assert.equal(result.pageDiff, undefined);
+});
+
+test('pending dialogs block other page tools but allow bidi_dialog', async () => {
+  const browser = {
+    listPages: () => ({ pages: [{ id: 'p1', url: 'https://example.test/', title: 'Example' }] }),
+    lastPageId: 'p1',
+    hasPendingDialog: (pageId) => pageId === 'p1',
+    activity: () => ({ events: [] }),
+    pageSignature: async () => ({ url: 'https://example.test/', title: 'Example', dialogs: [] }),
+  };
+  const pipeline = makePipeline(baseConfig, { browser });
+  const click = { name: 'bidi_click', leased: false, parameters: { type: 'object', properties: { pageId: { type: 'string' } } }, run: async () => ({ clicked: true }) };
+  await assert.rejects(
+    () => pipeline.run(click, { pageId: 'p1' }, execFor('a')),
+    /dialog is blocking page p1; call bidi_dialog/,
+  );
+  let ran = false;
+  const dialog = { name: 'bidi_dialog', leased: true, run: async () => { ran = true; return { accepted: true }; } };
+  const result = await pipeline.run(dialog, { pageId: 'p1', accept: true }, execFor('a'));
+  assert.equal(ran, true);
+  assert.equal(result.accepted, true);
+});
