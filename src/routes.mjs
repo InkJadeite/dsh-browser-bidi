@@ -31,6 +31,10 @@ function sendImage(res, frame) {
   res.end(buffer);
 }
 
+function requestUrl(req) {
+  return new URL(req.url || '/', 'http://localhost');
+}
+
 async function readJson(req) {
   let size = 0;
   const chunks = [];
@@ -121,13 +125,13 @@ export function registerRoutes({ ctx, host, browser, live, getConfig, logger }) 
 
   route(`${PREFIX}/live/state`, async (req, res) => {
     if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
-    const url = new URL(req.url || '/', 'http://localhost');
+    const url = requestUrl(req);
     sendJson(res, 200, await live.state({ pageId: url.searchParams.get('pageId') || undefined }));
   });
 
   route(`${PREFIX}/live/frame`, async (req, res) => {
     if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' });
-    const url = new URL(req.url || '/', 'http://localhost');
+    const url = requestUrl(req);
     const frame = await live.frame({
       pageId: url.searchParams.get('pageId') || undefined,
       quality: url.searchParams.get('quality') || undefined,

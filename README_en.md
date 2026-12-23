@@ -41,6 +41,8 @@ common tools.
 
 ## Install
 
+Supports DSH `0.3.0-rc.1` and later `0.3.x` releases as well as `0.4.0-alpha.1`: `engines.dsh` is `^0.3.0-rc.1 || ^0.4.0-alpha.1`, and the row settings page implements both the 0.3 full-page contract and the 0.4 `summary` / `page` view contract.
+
 **Prerequisite:** a machine with Firefox, or the plugin can install one for you.
 
 1. Install the plugin into DSH. Pick one:
