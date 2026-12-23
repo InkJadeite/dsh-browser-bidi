@@ -10,6 +10,7 @@ import { LeaseStore } from './src/leases.mjs';
 import { createJudge } from './src/judge.mjs';
 import { LiveController } from './src/live.mjs';
 import { Pipeline } from './src/pipeline.mjs';
+import { installPtcToolFilter } from './src/ptc-mode.mjs';
 import { registerRoutes } from './src/routes.mjs';
 import { CORE_TOOL_NAMES, standardTools } from './src/tools-standard.mjs';
 import { compositeTools } from './src/tools-composite.mjs';
@@ -47,7 +48,8 @@ export function apply(ctx, config) {
   const pipeline = new Pipeline({ getConfig, judge, browser, leases, gate, logger });
   const live = new LiveController({ browser, getConfig, logger });
 
-  const allTools = [...standardTools(), ...compositeTools()];
+  const composites = compositeTools();
+  const allTools = [...standardTools(), ...composites];
   for (const def of allTools) {
     const required = def.parameters?.required;
     if (Array.isArray(required)) def.parameters.required = required.filter((name) => name !== 'pageId');
@@ -71,6 +73,14 @@ export function apply(ctx, config) {
       logger?.warn?.(`[browser-bidi] tool ${def.name} registration failed: ${error.message}`);
     }
   }
+
+  // PTC Agents (`run_code` root) should orchestrate bidi_* inside the program
+  // themselves; hide the composite shortcuts from those Agents only. Native
+  // Agents, including older hosts without scoped restrictions, keep them.
+  const disposePtcFilter = installPtcToolFilter({
+    ctx, names: composites.map((def) => def.name), logger,
+  });
+  ctx.effect(() => disposePtcFilter, 'browser-bidi: PTC composite filter');
 
   // This bundle ships its own configuration page, so opt out of the schema-
   // generated page. Optional: the plugin still works when Settings is absent.

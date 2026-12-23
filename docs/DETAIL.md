@@ -2,7 +2,7 @@
 
 用 WebDriver BiDi 直连 Firefox 的 DSH 浏览器插件。它不经过 geckodriver，也不把 Marionette 当数据通道：数据面只有一条 `ws://127.0.0.1:<debugPort>/session`，Marionette 只在客户端异常退出、BiDi 会话变成孤儿时用于清理。
 
-兼容 DSH 0.3.0-rc.1 及之后的 0.3.x 与 0.4.0-alpha.1（`package.json` 的 `engines.dsh` 声明 `^0.3.0-rc.1 || ^0.4.0-alpha.1`）。DSH 0.4 的 `plugins.row.config` 以 `view: 'summary' | 'page'` 渲染：摘要视图返回单行文案，整页视图仍使用启动时绑定的共享 `ConfigForm`；旧宿主不传 `view` 时按整页渲染。
+兼容 DSH 0.3.0-rc.1 及之后的 0.3.x 与 0.4.0-alpha.1（`package.json` 的 `engines.dsh` 声明 `^0.3.0-rc.1 || ^0.4.0-alpha.1`）。DSH 0.4 的 `plugins.row.config` 以 `view: 'summary' | 'page'` 渲染：摘要视图返回单行文案，整页视图仍使用启动时绑定的共享 `ConfigForm`；旧宿主不传 `view` 时按整页渲染。PTC 识别依赖当前 DSH 的 Agent 作用域接口：`tools.getAll(agent)` 只返回 `run_code` 时判定为 PTC，再用 `agent.ctx.tools.restrict({ deny })` 对该 Agent 隐藏 `web_*`；宿主缺少这些接口时自动退回全量工具可见，插件仍可加载。
 
 ## 能做什么
 
@@ -24,8 +24,7 @@
 | `web_capture` | 截图并落盘 |
 | `web_fill_fields` | 把一组 `{key, value}` 匹配到页面字段并按文档顺序填入（需要决策模型，不提交） |
 
-这些 `web_*` 是可选封装：非 PTC 模式下能少几轮调用；PTC 模式可以直接在代码里
-串联 `bidi_*`，不必经过它们。
+这些 `web_*` 是原生 Agent 使用的封装：非 PTC 模式下能少几轮调用。PTC Agent 的根注册表只向模型暴露 `run_code`，插件会按 Agent 给 `web_*` 加上作用域 deny 限制，使它们**不出现在 PTC 的 TypeScript SDK / 绑定里**；程序直接用 `bidi_*` 自主编排。预设切换或 Agent 创建/销毁时自动重算；原生 Agent 与较旧宿主不受影响。
 
 ## 定位、重试与事件
 
@@ -48,7 +47,7 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 
 ## 跳转、弹窗、新 tab 与下载
 
-跳转被视为**阻断变化**：`bidi_click` 默认在点击后短暂等待同页导航或新顶层页面，结果带 `navigation.navigated`、`navigation.newPageId`、`url`、`title`；`web_follow` 直接把这次点击翻译成“跟随链接”，返回目标页而不是旧页。没有导航迹象时约 120–250ms 就返回；检测到导航才等到 900ms（可用 `navigationTimeoutMs` 调整，`waitForNavigation: false` 完全关闭）。`web_act` 的某一步触发导航、新 tab 或弹窗时，会停止剩余步骤并返回 `stopped: { reason: "navigation" | "newPage" | "dialog", at, ... }` 与 `next: { action, pageId, hint }`——这是正常的文档边界，不是失败；下一批从 `next.pageId` 开始。继续在旧文档上执行才会点到错误目标。
+跳转被视为**阻断变化**：`bidi_click` 默认在点击后短暂等待同页导航或新顶层页面，结果带 `navigation.navigated`、`navigation.newPageId`、`url`、`title`；`web_follow` 直接把这次点击翻译成“跟随链接”，返回目标页而不是旧页。没有导航迹象时约 120–250ms 就返回；检测到导航才等到 900ms（可用 `navigationTimeoutMs` 调整，`waitForNavigation: false` 完全关闭）。`web_act` 的某一步触发导航、新 tab 或弹窗时，默认停止剩余步骤并返回 `stopped: { reason: "navigation" | "newPage" | "dialog", at, ... }` 与 `next: { action, pageId, hint }`——这是正常的文档边界，不是失败；下一批从 `next.pageId` 开始。传 `stopOnNavigation: false` 时，同页导航或新 tab 会等目标页加载完成并切换当前 `pageId` 后继续剩余步骤，结果带 `navigations: [{ at, reason, fromPageId, pageId, url, title }]`，最终 `pageId` 为目标页；**弹窗不受该开关影响，仍然停止**（页面被阻塞）。旧文档上的 ref 不会跨导航复用，续跑步骤应使用选择器/文本或重新定位。
 
 变化回执分三类：
 
@@ -64,7 +63,9 @@ click / fill / press / hover / screenshot 与 `web_act` 的每一步都接受 `e
 
 ## 页面文本与截图
 
-- `bidi_text` 默认读 `innerText`，会跳过折叠/`display:none` 的内容；`includeHidden: true` 克隆 body、移除 script/style 后读克隆体，能拿到折叠中的工作经历等文本（返回 `source` 说明来源）。
+- `bidi_text` 与 `web_read` 默认返回 Markdown：`[meta]` 列出 `pageId / url / title / chars / format / source`（截断时追加 `totalChars` 与 `truncated: true`，隐藏读取追加 `includeHidden: true`），`[page]` 后是正文——文档标题补成一级标题（避免与页面首个 H1 重复）、`##` 标题、无序/有序嵌套列表、带绝对地址的链接、引用、围栏代码块和 GFM 表格。`format: "text"` 退回旧 `innerText`（`web_read` 同样支持）；`source` 标明 `markdown` / `innerText` / 克隆读取方式。`includeHidden: true` 在 Markdown 下也会读取折叠/`display:none` 内容。
+  渲染层把正文直接铺开而不是塞进 JSON 字符串：规范值仍是结构化对象（PTC 程序可直接读取 `text`、`chars`、`format` 等字段），原生工具与 PTC 的 `inspect` 看到的是 `[meta]/[page]` 文本；`web_read` 另带 `[links]`。`web_open` / `web_act` 结果里嵌套的正文对象也按同样格式展开；`bidi_snapshot` 用 `[meta]` + `[tree]` 输出快照行。
+- `bidi_text` 默认会跳过折叠/`display:none` 的内容；`includeHidden: true` 会把它们一起纳入（返回 `source` 说明来源）。
 - 快照不再为可交互元素重复输出子文本：`[e1] link "首页"` 之后不会再跟一行 `text "首页"`。非交互容器下的文本仍然保留，用于理解结构。多个内联文本片段会以空格连接，例如 `[e34] link "预览 下载 重命名 编辑 删除"`，不再拆成五行。
 - `bidi_eval_script` 默认 `awaitPromise: true`；同步或异步抛出的异常会带上消息、调用栈和表达式片段，不再折叠成 `null`。
 - 截图返回 `frameId`、`capturedAt`、`format`、`width`/`height`。`format: "jpeg"` 配合 `quality` 可显著压体积。PNG 支持 `scale`（0–1）、`maxWidth`、`maxHeight`，在 Node 侧解码后用盒式滤波降采样再编码，不依赖第三方库；JPEG 与降采样同时请求时会返回 PNG（JPEG 无法在本地解码），并在 `note` 中说明。截图默认先等 DOM 静默 120ms；`waitStable: false` 可关闭。

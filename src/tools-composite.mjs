@@ -4,10 +4,21 @@
 import path from 'node:path';
 import { OUTPUT_DIR } from './browser.mjs';
 import { matchFields, prune } from './decisions.mjs';
+import { renderComposite, renderPageText } from './render.mjs';
 
 const objectOutput = {
   schema: { type: 'object' },
   render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+};
+
+const textOutput = {
+  schema: objectOutput.schema,
+  render: (_args, value) => [{ type: 'text', text: renderPageText(value) }],
+};
+
+const compositeOutput = {
+  schema: objectOutput.schema,
+  render: (_args, value) => [{ type: 'text', text: renderComposite(value) }],
 };
 
 const pageId = { type: 'string', description: 'Page id from bidi_list_pages.' };
@@ -39,10 +50,11 @@ export function compositeTools() {
           wait: { type: 'string', enum: ['none', 'interactive', 'complete'] },
           snapshot: { type: 'boolean' },
           text: { type: 'boolean' },
+          format: { type: 'string', enum: ['markdown', 'text'], description: 'Body format when text is true: markdown (default) or plain text.' },
         },
         required: ['url'],
       },
-      output: objectOutput,
+      output: compositeOutput,
       isConcurrencySafe: () => false,
       leased: true,
       run: async ({ browser, config }, args) => {
@@ -51,7 +63,11 @@ export function compositeTools() {
         if (!target.pageId) target = { ...target, pageId: target.id };
         const result = { pageId: target.pageId, url: target.url, title: target.title };
         if (args.snapshot) result.snapshot = await browser.snapshot({ pageId: result.pageId, maxLines: config.maxSnapshotLines });
-        if (args.text) result.text = await browser.text({ pageId: result.pageId, maxChars: config.maxTextChars });
+        if (args.text) {
+          result.text = await browser.text({
+            pageId: result.pageId, maxChars: config.maxTextChars, format: args.format || 'markdown',
+          });
+        }
         return result;
       },
     },
@@ -118,7 +134,7 @@ export function compositeTools() {
     },
     {
       name: 'web_act',
-      description: 'Run a batch of fill/click/hover/press/scroll/select/check/wait/sleep/assert/upload/screenshot/eval steps against one document. Targets by ref, selector or visible text; stale refs are re-found. Navigation is a normal boundary, not a failure: put an intended navigation in the last step, and the batch stops with `stopped` (navigation|newPage|dialog) plus `next`; start the next batch on `next.pageId`. Use web_follow for a single link follow; pass waitForNavigation:false only for clicks that cannot navigate.',
+      description: 'Run a batch of fill/click/hover/press/scroll/select/check/wait/sleep/assert/upload/screenshot/eval steps. Targets by ref, selector or visible text; stale refs are re-found. Navigation is a normal boundary, not a failure: by default the batch stops with `stopped` (navigation|newPage|dialog) plus `next`, and the next batch starts on `next.pageId`. Set stopOnNavigation:false to wait for the destination document and continue the remaining steps there (dialogs still stop). Use web_follow for a single link follow; pass waitForNavigation:false only for clicks that cannot navigate.',
       parameters: {
         type: 'object',
         properties: {
@@ -136,23 +152,39 @@ export function compositeTools() {
           goal: { type: 'string', description: 'What this batch is meant to achieve; the optional decision model reports whether the page reached it.' },
           snapshot: { type: 'boolean' },
           text: { type: 'boolean' },
+          format: { type: 'string', enum: ['markdown', 'text'], description: 'Body format when text is true: markdown (default) or plain text.' },
           includeHidden: { type: 'boolean', description: 'For text: include collapsed content.' },
           capture: { type: 'boolean', description: 'Take a final screenshot.' },
+          stopOnNavigation: { type: 'boolean', description: 'Stop when a step triggers a navigation or opens a new tab (default true). False continues on the destination page; dialogs still stop.' },
         },
         required: ['pageId', 'actions'],
       },
-      output: objectOutput,
+      output: compositeOutput,
       isConcurrencySafe: () => false,
       leased: true,
       run: async ({ browser, gate, exec, config }, args) => {
         const steps = [];
         const downloads = [];
+        const navigations = [];
         const actions = Array.isArray(args.actions) ? args.actions : [];
         const stopOnError = args.stopOnError !== false;
+        const stopOnNavigation = args.stopOnNavigation !== false;
+        let activePageId = args.pageId;
+        const settleDestination = async (pageId) => {
+          const deadline = Date.now() + 3000;
+          while (Date.now() < deadline) {
+            try {
+              const ready = String(await browser.evaluateOn(pageId, 'document.readyState') ?? '');
+              if (ready === 'complete' || ready === 'interactive') break;
+            } catch { /* the document may still be swapping */ }
+            await new Promise((resolve) => setTimeout(resolve, 60));
+          }
+          try { await browser.waitStable({ pageId, quietMs: 150, timeoutMs: 1500 }); } catch { /* keep going */ }
+        };
         for (const [index, action] of actions.entries()) {
           const label = `${index + 1}:${action.op}`;
           const started = Date.now();
-          const target = targetOf(args.pageId, action);
+          const target = targetOf(activePageId, action);
           try {
             let stepResult;
             if (action.op === 'fill') {
@@ -184,24 +216,24 @@ export function compositeTools() {
             } else if (action.op === 'wait') {
               stepResult = action.stable
                 ? await browser.waitStable({
-                  pageId: args.pageId, quietMs: action.quietMs, timeoutMs: action.timeoutMs,
+                  pageId: activePageId, quietMs: action.quietMs, timeoutMs: action.timeoutMs,
                 })
                 : await browser.waitFor({
-                  pageId: args.pageId, text: action.text, selector: action.selector,
+                  pageId: activePageId, text: action.text, selector: action.selector,
                   gone: action.gone, ms: action.ms,
                   timeoutMs: action.timeoutMs || 5000, signal: exec?.signal,
                 });
             } else if (action.op === 'sleep') {
               stepResult = await browser.waitFor({
-                pageId: args.pageId, ms: action.ms ?? 500,
+                pageId: activePageId, ms: action.ms ?? 500,
               });
             } else if (action.op === 'waitStable') {
               stepResult = await browser.waitStable({
-                pageId: args.pageId, quietMs: action.quietMs, timeoutMs: action.timeoutMs,
+                pageId: activePageId, quietMs: action.quietMs, timeoutMs: action.timeoutMs,
               });
             } else if (action.op === 'assert') {
               const asserted = await browser.checkCondition({
-                pageId: args.pageId, text: action.text, selector: action.selector,
+                pageId: activePageId, text: action.text, selector: action.selector,
                 gone: action.gone, urlContains: action.urlContains,
               });
               if (!asserted.ok) {
@@ -211,7 +243,7 @@ export function compositeTools() {
             } else if (action.op === 'upload') {
               const sources = await gate.assertUploadFiles(action.files, exec);
               stepResult = await browser.upload({
-                pageId: args.pageId, uid: target.uid, selector: target.selector,
+                pageId: activePageId, uid: target.uid, selector: target.selector,
                 text: target.text, files: sources.map((source) => source.path),
               });
               stepResult.sources = sources.map((source) => ({
@@ -235,7 +267,7 @@ export function compositeTools() {
               });
             } else if (action.op === 'eval') {
               stepResult = await browser.evaluate({
-                pageId: args.pageId, expression: action.expression,
+                pageId: activePageId, expression: action.expression,
                 awaitPromise: action.awaitPromise !== false,
               });
             } else {
@@ -254,16 +286,16 @@ export function compositeTools() {
               }
             }
             const dialog = stepEvents.find((event) => event.kind === 'dialog'
-              && (!event.pageId || event.pageId === args.pageId));
+              && (!event.pageId || event.pageId === activePageId));
             const newPage = stepEvents.find((event) => event.kind === 'pageCreated');
             const navigation = stepResult?.navigation;
             const navigated = Boolean(navigation?.navigated)
-              || stepEvents.some((event) => event.kind === 'navigation' && event.pageId === args.pageId);
+              || stepEvents.some((event) => event.kind === 'navigation' && event.pageId === activePageId);
             steps.push({ step: label, ok: true, ms: Date.now() - started, result: stepResult });
             if (dialog || newPage || navigated) {
               const stopped = dialog
                 ? {
-                  reason: 'dialog', at: label, pageId: dialog.pageId,
+                  reason: 'dialog', at: label, pageId: dialog.pageId || activePageId,
                   type: dialog.type, text: String(dialog.text || '').slice(0, 200),
                 }
                 : newPage
@@ -274,72 +306,91 @@ export function compositeTools() {
                     title: navigation?.title,
                   }
                   : {
-                    reason: 'navigation', at: label, pageId: args.pageId,
+                    reason: 'navigation', at: label, pageId: activePageId,
                     url: navigation?.url
-                      || browser.listPages().pages.find((page) => page.id === args.pageId)?.url,
+                      || browser.listPages().pages.find((page) => page.id === activePageId)?.url,
                     title: navigation?.title
-                      || browser.listPages().pages.find((page) => page.id === args.pageId)?.title,
+                      || browser.listPages().pages.find((page) => page.id === activePageId)?.title,
                   };
+              if (!stopOnNavigation && stopped.reason !== 'dialog') {
+                const previousPageId = activePageId;
+                activePageId = stopped.reason === 'newPage' ? (stopped.pageId || activePageId) : activePageId;
+                await settleDestination(activePageId);
+                navigations.push({
+                  at: label, reason: stopped.reason, fromPageId: previousPageId,
+                  pageId: activePageId, url: stopped.url || '', title: stopped.title || '',
+                });
+                continue;
+              }
               const next = stopped.reason === 'dialog'
                 ? {
-                  action: 'bidi_dialog', pageId: args.pageId,
+                  action: 'bidi_dialog', pageId: activePageId,
                   hint: 'Handle the dialog, then continue with web_act on this page.',
                 }
                 : {
-                  action: 'web_act', pageId: stopped.pageId || args.pageId,
+                  action: 'web_act', pageId: stopped.pageId || activePageId,
                   hint: 'Inspect the destination page, then run the next batch on this pageId.',
                 };
               return {
-                pageId: args.pageId, ok: true, stopped, next, steps,
+                pageId: activePageId, ok: true, stopped, next, steps,
+                ...(navigations.length ? { navigations } : {}),
                 ...(downloads.length ? { downloads: downloads.slice(-10) } : {}),
               };
             }
           } catch (error) {
             steps.push({ step: label, ok: false, ms: Date.now() - started, error: String(error.message || error) });
             if (stopOnError) {
-              return { pageId: args.pageId, ok: false, failedAt: label, steps };
+              return {
+                pageId: activePageId, ok: false, failedAt: label, steps,
+                ...(navigations.length ? { navigations } : {}),
+              };
             }
           }
         }
         const result = {
-          pageId: args.pageId, ok: steps.every((step) => step.ok), steps,
+          pageId: activePageId, ok: steps.every((step) => step.ok), steps,
+          ...(navigations.length ? { navigations } : {}),
           ...(downloads.length ? { downloads: downloads.slice(-10) } : {}),
         };
-        if (args.snapshot) result.snapshot = await browser.snapshot({ pageId: args.pageId, maxLines: config.maxSnapshotLines });
+        if (args.snapshot) result.snapshot = await browser.snapshot({ pageId: activePageId, maxLines: config.maxSnapshotLines });
         if (args.text) {
           result.text = await browser.text({
-            pageId: args.pageId, maxChars: config.maxTextChars, includeHidden: Boolean(args.includeHidden),
+            pageId: activePageId, maxChars: config.maxTextChars, includeHidden: Boolean(args.includeHidden),
+            format: args.format || 'markdown',
           });
         }
         if (args.capture) {
           await gate.assertWritableDir(OUTPUT_DIR, exec);
-          result.screenshot = await browser.screenshot({ pageId: args.pageId });
+          result.screenshot = await browser.screenshot({ pageId: activePageId });
         }
         return result;
       },
     },
     {
       name: 'web_read',
-      description: 'Read title, URL, body text and optionally the first links of a page. includeHidden also reads collapsed content.',
+      description: 'Read title, URL and body as Markdown by default (# headings, lists, links, code, tables) with a [meta]/[page] header, plus optionally the first links. format:"text" returns plain innerText; includeHidden also reads collapsed content.',
       parameters: {
         type: 'object',
         properties: {
           pageId, maxChars: { type: 'number' }, links: { type: 'boolean' },
           includeHidden: { type: 'boolean' },
+          format: { type: 'string', enum: ['markdown', 'text'], description: 'Body format: markdown (default) or plain text.' },
         },
         required: ['pageId'],
       },
-      output: objectOutput,
+      output: textOutput,
       isConcurrencySafe: () => true,
       run: async ({ browser, config }, args) => {
         const page = browser.listPages().pages.find((item) => item.id === args.pageId);
         const text = await browser.text({
           pageId: args.pageId, maxChars: args.maxChars || config.maxTextChars,
           includeHidden: Boolean(args.includeHidden),
+          format: args.format || 'markdown',
         });
         const result = {
           pageId: args.pageId, url: page?.url ?? '', title: page?.title ?? '', text: text.text,
-          source: text.source,
+          source: text.source, format: text.format, chars: text.chars,
+          ...(text.truncated ? { totalChars: text.totalChars, truncated: true } : {}),
         };
         if (args.links) {
           try {

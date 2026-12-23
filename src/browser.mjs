@@ -643,15 +643,20 @@ export class BrowserManager {
     return { pageId, ...rest };
   }
 
-  async text({ pageId, maxChars = 20000, includeHidden = false }) {
-    const raw = String(await this.evaluateOn(pageId, textExpression(maxChars, { includeHidden })) ?? '');
+  async text({ pageId, maxChars = 20000, includeHidden = false, format = 'markdown' }) {
+    const selected = format === 'text' ? 'text' : 'markdown';
+    const raw = String(await this.evaluateOn(pageId, textExpression(maxChars, { includeHidden, format: selected })) ?? '');
     let parsed = { url: '', title: '', text: raw };
     try { parsed = JSON.parse(raw); } catch { /* pre-JSON payload */ }
     this.#rememberPage(pageId, parsed);
     const value = String(parsed.text ?? '');
+    const totalChars = Number.isFinite(Number(parsed.totalChars)) ? Number(parsed.totalChars) : value.length;
     return {
       pageId, text: value, chars: value.length, url: parsed.url ?? '', title: parsed.title ?? '',
-      source: parsed.source ?? 'innerText', includeHidden: Boolean(includeHidden),
+      source: parsed.source ?? (selected === 'markdown' ? 'markdown' : 'innerText'),
+      format: parsed.format ?? selected,
+      includeHidden: Boolean(includeHidden),
+      ...(parsed.truncated || totalChars > value.length ? { totalChars, truncated: true } : {}),
     };
   }
 
