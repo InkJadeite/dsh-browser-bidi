@@ -136,6 +136,43 @@ test('settings page falls back to bundled Chinese copy when no t is injected', (
   assert.match(text, /Bidi 浏览器控制/);
 });
 
+test('tool profile and lease mode selects use localized option labels', () => {
+  const { registeredSlots, dictionaries } = mountClient(fakeForm);
+  const page = registeredSlots[0].component({ t: (key) => `T:${key}` });
+  const text = treeText(page);
+  for (const key of ['toolsProfileCore', 'toolsProfileFull', 'leaseModeOff', 'leaseModeWarn', 'leaseModeEnforce']) {
+    assert.match(text, new RegExp(`T:${key}`), `${key} is rendered as an option label`);
+    assert.notEqual(dictionaries.browserBidiSettings.zh[key], dictionaries.browserBidiSettings.en[key], `${key} is translated`);
+  }
+  // The raw config values (core/full, off/warn/enforce) stay the option values.
+  assert.match(clientSource, /key: 'toolsProfile', type: 'select', options: \['core', 'full'\], optionLabels:/);
+  assert.match(clientSource, /key: 'leaseMode', type: 'select', options: \['off', 'warn', 'enforce'\], optionLabels:/);
+});
+
+test('launch is disabled with a visible hint when Firefox is missing', () => {
+  assert.match(clientSource, /disabled: Boolean\(busy\) \|\| noFirefox/);
+  assert.match(clientSource, /t\('launchNeedsFirefox'\)/);
+  assert.match(clientSource, /const noFirefox = Boolean\(browserState\) &&/);
+  assert.match(clientSource, /noFirefox && h\('section'/);
+  assert.match(clientSource, /className: 'dsh-bb-btn dsh-bb-btnPrimary'/);
+});
+
+test('settings styles match the official DSH settings row/control language', () => {
+  // Rows are horizontal like the official SettingsRow; stacked fields like SettingsValueField.
+  assert.match(clientSource, /\.dsh-bb-row \{ display: flex; align-items: center; justify-content: space-between;/);
+  assert.match(clientSource, /\.dsh-bb-row--stack \{ flex-direction: column;/);
+  assert.match(clientSource, /\.dsh-bb-switch \{/);
+  assert.match(clientSource, /width: 36px; height: 20px;/);
+  assert.match(clientSource, /height: 36px;/);
+  assert.match(clientSource, /--dsw-alias-bg-module-platform/);
+  assert.match(clientSource, /--dsw-alias-switch-thumb/);
+  // The embedded CSS and settings.css never drift apart.
+  const cssFile = read('settings.css').replace(/\r\n/g, '\n').trim();
+  const match = clientSource.match(/const SETTINGS_CSS = `([\s\S]*?)`;\n/);
+  assert.ok(match, 'embedded CSS present');
+  assert.equal(match[1].replace(/\r\n/g, '\n').trim(), cssFile.replace(/`/g, '\\`').replace(/\$\{/g, '\\${'));
+});
+
 test('optional client services stay optional', () => {
   const { injections } = mountClient(fakeForm);
   assert.ok(injections.includes('inputTriggers'));

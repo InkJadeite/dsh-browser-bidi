@@ -3,33 +3,46 @@
 // (`settings.section`) and saves through the shared `configForms` service,
 // which writes the profile patch. The browser buttons talk to this plugin's
 // host routes (src/routes.mjs).
-const SETTINGS_CSS = `.dsh-bb-page { display: flex; flex-direction: column; gap: 28px; width: 100%; min-width: 0; padding: 8px 0; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 14px; line-height: 22px; }
+const SETTINGS_CSS = `.dsh-bb-page { display: flex; flex-direction: column; gap: 28px; width: 100%; min-width: 0; padding: 8px 0; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
 .dsh-bb-page *, .dsh-bb-page *::before, .dsh-bb-page *::after { box-sizing: border-box; }
 .dsh-bb-title { margin: 0 0 -4px; font-size: 18px; line-height: 28px; font-weight: 500; }
 .dsh-bb-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.dsh-bb-sectionTitle { margin: 0; font-size: 13px; line-height: 22px; font-weight: 500; }
+.dsh-bb-sectionTitle { margin: 0; font-size: 13px; line-height: 22px; font-weight: 500; color: var(--dsw-alias-label-primary); }
 .dsh-bb-card { min-width: 0; padding: 0 16px; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); }
-.dsh-bb-row { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); min-width: 0; }
+.dsh-bb-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 16px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); min-width: 0; }
+.dsh-bb-row--stack { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 8px; }
 .dsh-bb-row:last-child { border-bottom: none; }
-.dsh-bb-label { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.dsh-bb-row > .dsh-bb-rowText { flex: 1; min-width: 0; }
+.dsh-bb-rowText { margin: 0; font-size: 14px; line-height: 22px; font-weight: 400; color: var(--dsw-alias-label-primary); }
 .dsh-bb-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-bb-value { margin: 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .dsh-bb-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-.dsh-bb-value { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
-.dsh-bb-input, .dsh-bb-select { width: 100%; min-width: 0; height: 34px; padding: 0 12px; font-family: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); }
+.dsh-bb-input, .dsh-bb-select { width: 100%; min-width: 0; height: 36px; padding: 0 12px; font-family: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-module-platform); border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); }
 .dsh-bb-input::placeholder { color: var(--dsw-alias-label-tertiary); }
 .dsh-bb-input:focus-visible, .dsh-bb-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
 .dsh-bb-input:disabled, .dsh-bb-select:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
 .dsh-bb-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.dsh-bb-btn { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; font-family: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: transparent; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); cursor: pointer; white-space: nowrap; }
+.dsh-bb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 36px; padding: 0 14px; font-family: inherit; font-size: 14px; line-height: 22px; font-weight: 500; color: var(--dsw-alias-label-primary); background: transparent; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); cursor: pointer; white-space: nowrap; }
 .dsh-bb-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-bb-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
-.dsh-bb-btn:disabled { opacity: 0.4; cursor: default; }
+.dsh-bb-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .dsh-bb-btnPrimary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
 .dsh-bb-btnPrimary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.dsh-bb-switchWrap { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.dsh-bb-switchLabel { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+.dsh-bb-switch { position: relative; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 999px; background: var(--dsw-alias-border-l3); cursor: pointer; transition: background 0.12s ease; }
+.dsh-bb-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary); }
+.dsh-bb-switch:disabled { cursor: default; opacity: 0.5; }
+.dsh-bb-switch:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.dsh-bb-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-switch-thumb); transition: transform 0.12s ease; }
+.dsh-bb-switch[aria-checked='true'] .dsh-bb-thumb { background: var(--dsw-alias-label-primary-foreground); transform: translateX(16px); }
 .dsh-bb-notice { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .dsh-bb-noticeError { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
 .dsh-bb-noticeOk { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }
 .dsh-bb-foot { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+@media (max-width: 600px) {
+  .dsh-bb-row { gap: 8px; }
+}
 `;
 
 window.__ModuleLoader__.load({
@@ -56,7 +69,7 @@ window.__ModuleLoader__.load({
       launchHeaded: '以有头方式打开浏览器',
       relaunchHeaded: '重启为有头模式',
       installBrowser: '安装 / 定位浏览器',
-      installHint: '先查找已安装的 Firefox；找不到时通过 winget 或官方安装包安装（会弹出系统授权框）。',
+      installHint: '点击后先查找已安装的 Firefox；找不到时通过 winget 或官方安装包安装（会弹出系统授权框）。装好后路径会自动填回上方「Firefox 路径」。',
       execMode: '执行时默认模式',
       modeHeadless: '无头（后台，更快）',
       modeHeaded: '有头（可见，可接管）',
@@ -73,6 +86,15 @@ window.__ModuleLoader__.load({
       allowDownloads: '允许浏览器保存下载文件',
       traceFile: '调用轨迹文件（可选，JSONL）',
       installerUrl: '安装包地址（留空用 Mozilla 官方地址）',
+      toolsProfileCore: '精简（core）· 只注册常用工具，省 token',
+      toolsProfileFull: '完整（full）· 注册全部工具',
+      leaseModeOff: '关闭 · 不检查页租约',
+      leaseModeWarn: '只提醒 · 他人占用时在结果里附警告',
+      leaseModeEnforce: '强制 · 他人占用时拒绝操作',
+      installSection: '安装 Firefox',
+      installRowTitle: '没有找到可用的 Firefox',
+      installButton: '定位 / 安装',
+      launchNeedsFirefox: '还没有可用的 Firefox：先在下面「安装 Firefox」里定位或安装，再启动浏览器。',
       judgeSection: '决策模型（System One，可选）',
       judgeHint: '关闭时不会请求任何决策端点。打开后用于敏感操作守门、失效引用重定位、人机验证识别、批量验收、打转提示与字段匹配；这里只保存凭据引用名，不保存密钥值。',
       judgeType: '启用决策模型',
@@ -164,7 +186,7 @@ window.__ModuleLoader__.load({
       launchHeaded: 'Open browser (headed)',
       relaunchHeaded: 'Restart headed',
       installBrowser: 'Install / locate browser',
-      installHint: 'Looks for an installed Firefox first, then installs one via winget or the official installer (may prompt for elevation).',
+      installHint: 'Looks for an installed Firefox first, then installs one via winget or the official installer (may prompt for elevation). A successful install fills "Firefox path" above.',
       execMode: 'Default mode for runs',
       modeHeadless: 'Headless (background, faster)',
       modeHeaded: 'Headed (visible, hand-over)',
@@ -181,6 +203,15 @@ window.__ModuleLoader__.load({
       allowDownloads: 'Allow the browser to save downloads',
       traceFile: 'Trace file (optional JSONL)',
       installerUrl: 'Installer URL (empty uses Mozilla)',
+      toolsProfileCore: 'Core · register common tools only (fewer tokens)',
+      toolsProfileFull: 'Full · register every tool',
+      leaseModeOff: 'Off · no page lease checks',
+      leaseModeWarn: 'Warn · attach a warning when another owner holds the page',
+      leaseModeEnforce: 'Enforce · refuse actions while another owner holds the page',
+      installSection: 'Install Firefox',
+      installRowTitle: 'No usable Firefox found',
+      installButton: 'Locate / install',
+      launchNeedsFirefox: 'No usable Firefox yet: locate or install it under "Install Firefox" below before launching.',
       judgeSection: 'Decision model (System One, optional)',
       judgeHint: 'When off, no decision requests are sent. When on, it drives the sensitive-operation guard, stale-ref relocation, verification-wall detection, batch verification, repetition hints and field matching. Only the credential reference name is stored here, never the key value.',
       judgeType: 'Enable decision model',
@@ -266,8 +297,8 @@ window.__ModuleLoader__.load({
       { key: 'debugPort', type: 'number' },
       { key: 'marionettePort', type: 'number' },
       { key: 'autoLaunch', type: 'bool' },
-      { key: 'toolsProfile', type: 'select', options: ['core', 'full'] },
-      { key: 'leaseMode', type: 'select', options: ['off', 'warn', 'enforce'] },
+      { key: 'toolsProfile', type: 'select', options: ['core', 'full'], optionLabels: { core: 'toolsProfileCore', full: 'toolsProfileFull' } },
+      { key: 'leaseMode', type: 'select', options: ['off', 'warn', 'enforce'], optionLabels: { off: 'leaseModeOff', warn: 'leaseModeWarn', enforce: 'leaseModeEnforce' } },
       { key: 'allowScript', type: 'bool' },
       { key: 'allowCookieWrite', type: 'bool' },
       { key: 'downloadPath', type: 'text' },
@@ -1030,28 +1061,35 @@ window.__ModuleLoader__.load({
         ? browserState.judge.providerKeys : [];
       const refOptions = new Set(providerKeys.map((item) => item.ref));
 
+      // Text/select fields stack like the official SettingsValueField (label above, control below);
+      // switch fields stay as an official SettingsRow (text left, control right).
+      const row = (key, control, extra) => h('div', { className: 'dsh-bb-row dsh-bb-row--stack', key, ...(extra || {}) },
+        h('label', { className: 'dsh-bb-rowText', htmlFor: `bidi-${key}` }, t(key)),
+        control);
+
       const renderField = (field) => {
         const id = `bidi-${field.key}`;
-        const label = h('label', { className: 'dsh-bb-label', htmlFor: id }, t(field.key));
+        const disabled = !snap.writable || busy === field.key;
         if (field.type === 'bool') {
-          return h('div', { className: 'dsh-bb-row', key: field.key },
-            label,
-            h('input', {
-              id, type: 'checkbox', className: 'dsh-bb-check', checked: Boolean(current(field.key)),
-              disabled: !snap.writable || busy === field.key,
-              onChange: (event) => set(field.key, event.target.checked),
-            }));
+          const checked = Boolean(current(field.key));
+          return h('div', { className: 'dsh-bb-row', key: field.key, role: 'group', 'aria-label': t(field.key) },
+            h('label', { className: 'dsh-bb-rowText' }, t(field.key)),
+            h('button', {
+              id, type: 'button', role: 'switch', className: 'dsh-bb-switch',
+              'aria-checked': checked, 'aria-label': t(field.key), disabled,
+              onClick: () => set(field.key, !checked),
+            }, h('span', { className: 'dsh-bb-thumb' })));
         }
         if (field.type === 'select' || field.type === 'judgeType') {
           const options = field.options || ['none', 'systemone'];
-          return h('div', { className: 'dsh-bb-row', key: field.key },
-            label,
-            h('select', {
-              id, className: 'dsh-bb-select',
-              value: String(current(field.key) ?? ''), disabled: !snap.writable || busy === field.key,
-              onChange: (event) => set(field.key, event.target.value),
-            }, ...options.map((option) => h('option', { key: option, value: option },
-              field.type === 'judgeType' ? t(option === 'systemone' ? 'judgeSystemOne' : 'judgeOff') : option))));
+          const optionLabel = (option) => (field.type === 'judgeType'
+            ? t(option === 'systemone' ? 'judgeSystemOne' : 'judgeOff')
+            : t(field.optionLabels?.[option] || option));
+          return row(field.key, h('select', {
+            id, className: 'dsh-bb-select',
+            value: String(current(field.key) ?? ''), disabled,
+            onChange: (event) => set(field.key, event.target.value),
+          }, ...options.map((option) => h('option', { key: option, value: option }, optionLabel(option)))), { role: 'group', 'aria-label': t(field.key) });
         }
         if (field.type === 'key') {
           const currentRef = String(current('judgeApiKeyEnv') ?? '');
@@ -1066,8 +1104,8 @@ window.__ModuleLoader__.load({
               `${item.ref}${names ? ` · ${names}` : ''}${missing}`));
           }
           options.push(h('option', { key: '__custom__', value: '__custom__' }, t('judgeKeyCustom')));
-          return h('div', { className: 'dsh-bb-row', key: field.key },
-            label,
+          return h('div', { className: 'dsh-bb-row dsh-bb-row--stack', key: field.key },
+            h('label', { className: 'dsh-bb-rowText', htmlFor: id }, t(field.key)),
             h('select', {
               id, className: 'dsh-bb-select', value: selectValue,
               disabled: !snap.writable || busy === 'judgeApiKeyEnv',
@@ -1101,40 +1139,42 @@ window.__ModuleLoader__.load({
             h('p', { className: 'dsh-bb-hint' }, t('judgeKeyHint')));
         }
         const edited = Object.hasOwn(draft, field.key);
-        return h('div', { className: 'dsh-bb-row', key: field.key },
-          label,
-          h('input', {
-            id, className: 'dsh-bb-input',
-            type: field.type === 'number' ? 'number' : 'text',
-            value: edited ? draft[field.key] : (current(field.key) ?? ''),
-            disabled: !snap.writable || busy === field.key,
-            onChange: (event) => setDraft((prev) => ({ ...prev, [field.key]: event.target.value })),
-            onBlur: () => {
-              if (edited) set(field.key, field.type === 'number' ? Number(draft[field.key]) : draft[field.key]);
-            },
-            onKeyDown: (event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                event.currentTarget.blur();
-              }
-            },
-          }));
+        return row(field.key, h('input', {
+          id, className: 'dsh-bb-input',
+          type: field.type === 'number' ? 'number' : 'text',
+          value: edited ? draft[field.key] : (current(field.key) ?? ''),
+          disabled,
+          onChange: (event) => setDraft((prev) => ({ ...prev, [field.key]: event.target.value })),
+          onBlur: () => {
+            if (edited) set(field.key, field.type === 'number' ? Number(draft[field.key]) : draft[field.key]);
+          },
+          onKeyDown: (event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          },
+        }));
       };
+
+      const installBusy = busy === 'install';
+      const installNeeded = Boolean(browserState?.installNeeded);
+      const noFirefox = Boolean(browserState) && (installNeeded || browserState.firefoxExists === false && !browserState.detectedPath);
 
       return h('div', { className: 'dsh-bb-page' },
         h('style', null, SETTINGS_CSS),
         h('h2', { className: 'dsh-bb-title' }, t('title')),
-        h('p', { className: 'dsh-bb-hint' }, t('intro')),
+        h('p', { className: 'dsh-bb-desc' }, t('intro')),
         snap.status === 'unavailable' && h('div', { className: 'dsh-bb-notice dsh-bb-noticeError', role: 'alert' }, t('unavailable')),
 
         h('section', { className: 'dsh-bb-section' },
           h('h3', { className: 'dsh-bb-sectionTitle' }, t('browserSection')),
           h('div', { className: 'dsh-bb-card' },
             h('div', { className: 'dsh-bb-row' },
-              h('span', { className: 'dsh-bb-label' }, t('runStatus')),
+              h('span', { className: 'dsh-bb-rowText' }, t('runStatus')),
               h('span', { className: 'dsh-bb-value' }, statusText)),
-            h('div', { className: 'dsh-bb-row' },
-              h('label', { className: 'dsh-bb-label', htmlFor: 'bidi-mode' }, t('execMode')),
+            h('div', { className: 'dsh-bb-row dsh-bb-row--stack', role: 'group', 'aria-label': t('execMode') },
+              h('label', { className: 'dsh-bb-rowText', htmlFor: 'bidi-mode' }, t('execMode')),
               h('select', {
                 id: 'bidi-mode', className: 'dsh-bb-select',
                 value: current('headless') === false ? 'headed' : 'headless',
@@ -1146,30 +1186,40 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-bb-row' },
               h('div', { className: 'dsh-bb-buttons' },
                 h('button', {
-                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy),
+                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy) || noFirefox,
+                  title: noFirefox ? t('launchNeedsFirefox') : undefined,
                   onClick: () => startHeaded(false),
                 }, busy === 'launch' ? t('checking') : t('launchHeaded')),
                 pendingRestart && h('button', {
                   type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy),
                   onClick: () => startHeaded(true),
                 }, t('relaunchHeaded')),
-                browserState?.installNeeded && h('button', {
-                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy),
-                  onClick: startInstall,
-                }, busy === 'install' ? t('checking') : t('installBrowser')),
                 h('button', {
                   type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy) || checking,
                   onClick: () => { void refresh(); },
                 }, t('refresh')))),
-            ...FIELDS.map(renderField),
+            noFirefox && h('div', { className: 'dsh-bb-row dsh-bb-row--stack' },
+              h('p', { className: 'dsh-bb-hint', role: 'note' }, t('launchNeedsFirefox'))),
+            ...FIELDS.map(renderField))),
+
+        noFirefox && h('section', { className: 'dsh-bb-section' },
+          h('h3', { className: 'dsh-bb-sectionTitle' }, t('installSection')),
+          h('div', { className: 'dsh-bb-card' },
             h('div', { className: 'dsh-bb-row' },
+              h('div', { className: 'dsh-bb-rowText' }, t('installRowTitle')),
+              h('button', {
+                type: 'button', className: 'dsh-bb-btn dsh-bb-btnPrimary', disabled: Boolean(busy),
+                onClick: startInstall, 'aria-busy': installBusy,
+              }, installBusy ? t('checking') : t('installButton'))),
+            h('div', { className: 'dsh-bb-row dsh-bb-row--stack' },
               h('p', { className: 'dsh-bb-hint' }, t('installHint'))),
-            installText ? h('div', { className: install.ok === false ? 'dsh-bb-notice dsh-bb-noticeError' : 'dsh-bb-hint' }, installText) : null)),
+            installText ? h('div', { className: 'dsh-bb-row dsh-bb-row--stack' },
+              h('div', { className: install.ok === false ? 'dsh-bb-notice dsh-bb-noticeError' : 'dsh-bb-hint' }, installText)) : null)),
 
         h('section', { className: 'dsh-bb-section' },
           h('h3', { className: 'dsh-bb-sectionTitle' }, t('judgeSection')),
           h('div', { className: 'dsh-bb-card' },
-            h('div', { className: 'dsh-bb-row' },
+            h('div', { className: 'dsh-bb-row dsh-bb-row--stack' },
               h('p', { className: 'dsh-bb-hint' }, t('judgeHint'))),
             ...JUDGE_FIELDS.map(renderField))),
 
@@ -1186,7 +1236,6 @@ window.__ModuleLoader__.load({
           ? h('div', { role: 'status', className: 'dsh-bb-hint' }, `${t('saving')} ${busy}`)
           : null,
         Object.keys(draft).length ? h('div', { className: 'dsh-bb-hint' }, t('draft')) : null,
-        h('p', { className: 'dsh-bb-foot' }, t('intro')),
       );
     }
 

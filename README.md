@@ -41,7 +41,7 @@
 
 ## 安装
 
-面向 DSH `0.4.0-alpha.1` 及之后：`engines.dsh` 声明 `^0.4.0-alpha.1`。设置页通过官方 `settings.section` 插槽注册为「设置 → Bidi 浏览器控制」独立分区，样式与 DSH 设置面板一致（卡片、20px 圆角、主题令牌）。PTC 识别使用 Agent 作用域的 `tools.getAll(agent)` / `tools.restrict`；较旧宿主没有作用域限制接口时自动保持全量工具可见，不阻断加载。
+面向 DSH `0.4.0-alpha.1` 及之后：`engines.dsh` 声明 `^0.4.0-alpha.1`。设置页通过官方 `settings.section` 插槽注册为「设置 → Bidi 浏览器控制」独立分区，按 DSH 设置面板的官方样式排布：开关行左文右件，文本/下拉字段标题在上、控件在下（与官方 SettingsValueField 一致）；「工具档位」「页租约模式」等下拉选项全部本地化。没有检测到 Firefox 时会出现独立的「安装 Firefox」分区（说明、按钮与进度在同一卡片内），并禁用启动按钮、给出可见原因，直到 Firefox 可用。PTC 识别使用 Agent 作用域的 `tools.getAll(agent)` / `tools.restrict`；较旧宿主没有作用域限制接口时自动保持全量工具可见，不阻断加载。
 
 **前置条件**：一台装了 Firefox 的机器，或者插件也能帮你安装。
 
