@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'browserBidiSettings';
     const ENTRY_ID = 'browser-bidi';
+    const PACKAGE_NAME = 'dsh-browser-bidi';
     const API = '/dsh-browser-bidi';
 
     const zh = {
@@ -1265,6 +1266,12 @@ window.__ModuleLoader__.load({
             name: 'settings.section.icon', id: ENTRY_ID, order: 44,
             label: () => t('title'),
           }, BidiGlyph)), 'browser-bidi: settings icon');
+          // The Plugins page (top-level) shows bundle settings in its detail pane under the 设置 tab.
+          // Mirrors how the Codex subscription plugin registers both surfaces with the same page.
+          ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+            name: 'plugins.bundle.config', key: PACKAGE_NAME,
+            locale: NS,
+          }, (props) => h(SettingsPage, { ...props, form }))), 'browser-bidi: plugins page settings');
         }
 
         // A reference chip needs a registered source with a codec, otherwise

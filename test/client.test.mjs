@@ -98,8 +98,8 @@ test('registers a native settings section, not the old plugin-row page', () => {
   const { dictionaries, registeredSlots } = mountClient(fakeForm);
   assert.deepEqual(Object.keys(dictionaries.browserBidiSettings).sort(), ['en', 'zh']);
   assert.deepEqual(Object.keys(dictionaries.browserBidiSettings.zh).sort(), Object.keys(dictionaries.browserBidiSettings.en).sort());
-  const [section, icon] = registeredSlots;
-  assert.equal(registeredSlots.length, 2);
+  const [section, icon, bundle] = registeredSlots;
+  assert.equal(registeredSlots.length, 3);
   assert.equal(section.options.name, 'settings.section');
   assert.equal(section.options.id, 'browser-bidi');
   assert.equal(section.options.locale, 'browserBidiSettings');
@@ -107,6 +107,13 @@ test('registers a native settings section, not the old plugin-row page', () => {
   assert.equal(section.options.label(), 'Bidi 浏览器控制');
   assert.equal(icon.options.name, 'settings.section.icon');
   assert.equal(icon.options.id, 'browser-bidi');
+  // Top-level Plugins page (插件 → Bidi 浏览器控制 → 设置) renders the bundle config slot keyed by package name.
+  assert.equal(bundle.options.name, 'plugins.bundle.config');
+  assert.equal(bundle.options.key, 'dsh-browser-bidi');
+  assert.equal(bundle.options.locale, 'browserBidiSettings');
+  assert.equal(typeof bundle.component, 'function');
+  const bundlePage = bundle.component({ t: (key) => `T:${key}` });
+  assert.match(treeText(bundlePage), /T:browserSection/);
   const component = section.component;
   assert.equal(typeof component, 'function');
   assert.doesNotMatch(clientSource, /plugins\.row\.config|dsh-browser-bidi#browser-bidi/);
