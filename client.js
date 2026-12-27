@@ -1,8 +1,37 @@
 // client.js — browser half of dsh-browser-bidi.
-// Registers the plugin's own configuration page into the Plugins page
-// (`plugins.row.config`, keyed by the bundle's row) and saves through the
-// shared `configForms` service, which writes the profile patch. The browser
-// buttons talk to this plugin's host routes (src/routes.mjs).
+// Registers the plugin's own configuration page as a Settings section
+// (`settings.section`) and saves through the shared `configForms` service,
+// which writes the profile patch. The browser buttons talk to this plugin's
+// host routes (src/routes.mjs).
+const SETTINGS_CSS = `.dsh-bb-page { display: flex; flex-direction: column; gap: 28px; width: 100%; min-width: 0; padding: 8px 0; box-sizing: border-box; color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 14px; line-height: 22px; }
+.dsh-bb-page *, .dsh-bb-page *::before, .dsh-bb-page *::after { box-sizing: border-box; }
+.dsh-bb-title { margin: 0 0 -4px; font-size: 18px; line-height: 28px; font-weight: 500; }
+.dsh-bb-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dsh-bb-sectionTitle { margin: 0; font-size: 13px; line-height: 22px; font-weight: 500; }
+.dsh-bb-card { min-width: 0; padding: 0 16px; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); }
+.dsh-bb-row { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); min-width: 0; }
+.dsh-bb-row:last-child { border-bottom: none; }
+.dsh-bb-label { margin: 0; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.dsh-bb-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.dsh-bb-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+.dsh-bb-value { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.dsh-bb-input, .dsh-bb-select { width: 100%; min-width: 0; height: 34px; padding: 0 12px; font-family: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-3); border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); }
+.dsh-bb-input::placeholder { color: var(--dsw-alias-label-tertiary); }
+.dsh-bb-input:focus-visible, .dsh-bb-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsh-bb-input:disabled, .dsh-bb-select:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+.dsh-bb-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dsh-bb-btn { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; font-family: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: transparent; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); cursor: pointer; white-space: nowrap; }
+.dsh-bb-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-bb-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
+.dsh-bb-btn:disabled { opacity: 0.4; cursor: default; }
+.dsh-bb-btnPrimary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+.dsh-bb-btnPrimary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.dsh-bb-notice { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.dsh-bb-noticeError { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.dsh-bb-noticeOk { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }
+.dsh-bb-foot { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
+`;
+
 window.__ModuleLoader__.load({
   id: 'dsh-browser-bidi',
   factory(require) {
@@ -11,13 +40,11 @@ window.__ModuleLoader__.load({
 
     const NS = 'browserBidiSettings';
     const ENTRY_ID = 'browser-bidi';
-    const ROW_KEY = 'dsh-browser-bidi#browser-bidi';
     const API = '/dsh-browser-bidi';
 
     const zh = {
       title: 'Bidi 浏览器控制',
       intro: '这些值实时生效：连接参数在下次连接时使用，租约设置在下一次工具调用时生效。上传、下载与截图落盘都受 DSH 文件沙箱约束。',
-      summary: '用 Firefox 浏览网页、引用页面元素，并在右侧栏实时查看与接管。',
       browserSection: '浏览器',
       runStatus: '运行状态',
       notRunning: '未运行',
@@ -60,16 +87,12 @@ window.__ModuleLoader__.load({
       judgeKeyCustom: '自定义凭据引用…',
       judgeKeyCustomPlaceholder: '例如 OPENAI_API_KEY 或自定义变量名',
       judgeKeyHint: '从已配置的供应商密钥中选择，或自定义任意凭据引用。密钥值不会离开 Host。',
-      judgeKeyMissing: '未配置',
-      save: '保存',
-      saving: '保存中…',
-      saved: '已保存',
-      refused: '被拒绝（可能被上层配置覆盖）',
-      unavailable: 'Host 尚未提供此插件的配置表单。',
-      readonly: '当前配置不可写。',
-      revision: '版本',
-      draft: '有未保存的修改',
-      status: '状态',
+        judgeKeyMissing: '未配置',
+        saving: '保存中…',
+        saved: '已保存',
+        refused: '被拒绝（可能被上层配置覆盖）',
+        unavailable: 'Host 尚未提供此插件的配置表单。',
+        draft: '有未保存的修改',
       launchFailed: '启动失败：',
       installFailed: '安装失败：',
       restartConfirm: '当前浏览器已在另一种模式下运行，重启会关闭它并丢失未保存的页面。',
@@ -130,7 +153,6 @@ window.__ModuleLoader__.load({
     const en = {
       title: 'Bidi browser control',
       intro: 'Values apply live: connection settings on the next connect, lease settings on the next tool call. Uploads, downloads and screenshot saves follow the DSH file sandbox.',
-      summary: 'Browse with Firefox, reference page elements, and watch or take over from the right sidebar.',
       browserSection: 'Browser',
       runStatus: 'Status',
       notRunning: 'Not running',
@@ -173,16 +195,12 @@ window.__ModuleLoader__.load({
       judgeKeyCustom: 'Custom credential reference…',
       judgeKeyCustomPlaceholder: 'e.g. OPENAI_API_KEY or a custom variable name',
       judgeKeyHint: 'Pick a configured provider key or type any credential reference. Key values never leave the Host.',
-      judgeKeyMissing: 'not configured',
-      save: 'Save',
-      saving: 'Saving…',
-      saved: 'Saved',
-      refused: 'Refused (a higher layer may override it)',
-      unavailable: 'The Host does not serve a configuration form for this plugin yet.',
-      readonly: 'This configuration is read-only.',
-      revision: 'Revision',
-      draft: 'Unsaved changes',
-      status: 'Status',
+        judgeKeyMissing: 'not configured',
+        saving: 'Saving…',
+        saved: 'Saved',
+        refused: 'Refused (a higher layer may override it)',
+        unavailable: 'The Host does not serve a configuration form for this plugin yet.',
+        draft: 'Unsaved changes',
       launchFailed: 'Launch failed: ',
       installFailed: 'Install failed: ',
       restartConfirm: 'The browser is running in the other mode. Restarting closes it and any unsaved pages.',
@@ -266,30 +284,6 @@ window.__ModuleLoader__.load({
     ];
 
     const S = {
-      page: { padding: '16px 20px 28px', display: 'flex', flexDirection: 'column', gap: '14px', maxWidth: 760 },
-      title: { fontSize: 16, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
-      intro: { fontSize: 13, lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
-      section: { display: 'flex', flexDirection: 'column', gap: 10, padding: '14px 16px', borderRadius: 12, border: '1px solid var(--dsw-alias-border-l3)', background: 'var(--dsw-alias-bg-layer-2)' },
-      sectionTitle: { fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
-      row: { display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) minmax(240px, 1.4fr)', gap: 12, alignItems: 'center' },
-      label: { fontSize: 13, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.4 },
-      value: { fontSize: 13, color: 'var(--dsw-alias-label-primary)' },
-      hint: { fontSize: 12, lineHeight: 1.5, color: 'var(--dsw-alias-label-caption)' },
-      buttons: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' },
-      button: {
-        font: 'inherit', fontSize: 13, padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
-        border: '1px solid var(--dsw-alias-border-l3)', background: 'var(--dsw-alias-bg-layer-1)',
-        color: 'var(--dsw-alias-label-primary)',
-      },
-      input: {
-        font: 'inherit', fontSize: 13, padding: '6px 9px', borderRadius: 8,
-        border: '1px solid var(--dsw-alias-border-l3)',
-        background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)',
-        width: '100%', boxSizing: 'border-box',
-      },
-      status: { fontSize: 12, color: 'var(--dsw-alias-label-caption)', minHeight: 18 },
-      error: { fontSize: 12, color: 'var(--dsw-alias-state-error-primary)' },
-      ok: { fontSize: 12, color: 'var(--dsw-alias-state-success-primary)' },
       panel: {
         display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0,
         background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)',
@@ -917,10 +911,11 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsPage(props) {
-      const t = props.t;
+      const t = typeof props.t === 'function' ? props.t : (key) => zh[key] ?? key;
       const form = props.form;
-      const showTitle = props.showTitle !== false;
-      const snap = useForm(form);
+      const formRef = React.useRef(form);
+      formRef.current = form;
+      const snap = useForm(formRef.current);
       const [draft, setDraft] = React.useState({});
       const [busy, setBusy] = React.useState(null);
       const [notice, setNotice] = React.useState(null);
@@ -953,13 +948,13 @@ window.__ModuleLoader__.load({
           const data = await api('/launch', { method: 'POST', body: JSON.stringify({ headed: true, restart }) });
           if (data.needsRestart) {
             setPendingRestart(true);
-            setNotice({ ok: true, text: t('restartConfirm') });
+            setNotice({ ok: true, kind: 'notice', text: t('restartConfirm') });
           } else {
-            setNotice({ ok: true, text: `${t('runStatus')} · ${data.headless ? t('runningHeadless') : t('runningHeaded')}` });
+            setNotice({ ok: true, kind: 'notice', text: `${t('runStatus')} · ${data.headless ? t('runningHeadless') : t('runningHeaded')}` });
             await refresh();
           }
         } catch (error) {
-          setNotice({ ok: false, text: t('launchFailed') + String(error && error.message ? error.message : error) });
+          setNotice({ ok: false, kind: 'notice', text: t('launchFailed') + String(error && error.message ? error.message : error) });
         } finally {
           setBusy(null);
         }
@@ -972,7 +967,7 @@ window.__ModuleLoader__.load({
           const data = await api('/install', { method: 'POST', body: '{}' });
           setInstall(data.install);
         } catch (error) {
-          setNotice({ ok: false, text: t('installFailed') + String(error && error.message ? error.message : error) });
+          setNotice({ ok: false, kind: 'notice', text: t('installFailed') + String(error && error.message ? error.message : error) });
         } finally {
           setBusy(null);
         }
@@ -1001,9 +996,6 @@ window.__ModuleLoader__.load({
         setCustomKey(false);
       }, [snap.revision, snap.status]);
 
-      if (snap.status === 'unavailable') {
-        return h('div', { style: S.page }, h('div', { style: S.title }, t('title')), h('div', { style: S.error }, t('unavailable')));
-      }
       const value = snap.value || {};
       const current = (key) => (Object.hasOwn(draft, key) ? draft[key] : value[key]);
       const set = async (key, next) => {
@@ -1039,22 +1031,23 @@ window.__ModuleLoader__.load({
       const refOptions = new Set(providerKeys.map((item) => item.ref));
 
       const renderField = (field) => {
-        const label = h('label', { style: S.label, htmlFor: `bidi-${field.key}` }, t(field.key));
+        const id = `bidi-${field.key}`;
+        const label = h('label', { className: 'dsh-bb-label', htmlFor: id }, t(field.key));
         if (field.type === 'bool') {
-          return h('div', { style: S.row, key: field.key },
+          return h('div', { className: 'dsh-bb-row', key: field.key },
             label,
             h('input', {
-              id: `bidi-${field.key}`, type: 'checkbox', checked: Boolean(current(field.key)),
+              id, type: 'checkbox', className: 'dsh-bb-check', checked: Boolean(current(field.key)),
               disabled: !snap.writable || busy === field.key,
               onChange: (event) => set(field.key, event.target.checked),
             }));
         }
         if (field.type === 'select' || field.type === 'judgeType') {
           const options = field.options || ['none', 'systemone'];
-          return h('div', { style: S.row, key: field.key },
+          return h('div', { className: 'dsh-bb-row', key: field.key },
             label,
             h('select', {
-              id: `bidi-${field.key}`, style: S.input,
+              id, className: 'dsh-bb-select',
               value: String(current(field.key) ?? ''), disabled: !snap.writable || busy === field.key,
               onChange: (event) => set(field.key, event.target.value),
             }, ...options.map((option) => h('option', { key: option, value: option },
@@ -1073,46 +1066,45 @@ window.__ModuleLoader__.load({
               `${item.ref}${names ? ` · ${names}` : ''}${missing}`));
           }
           options.push(h('option', { key: '__custom__', value: '__custom__' }, t('judgeKeyCustom')));
-          return h('div', { style: S.row, key: field.key },
+          return h('div', { className: 'dsh-bb-row', key: field.key },
             label,
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-              h('select', {
-                id: 'bidi-judgeApiKeyEnv', style: S.input, value: selectValue,
-                disabled: !snap.writable || busy === 'judgeApiKeyEnv',
-                onChange: (event) => {
-                  const next = event.target.value;
-                  if (next === '__custom__') {
-                    setCustomKey(true);
-                    return;
-                  }
-                  setCustomKey(false);
-                  setDraft((prev) => { const copy = { ...prev }; delete copy.judgeApiKeyEnv; return copy; });
-                  set('judgeApiKeyEnv', next);
-                },
-              }, ...options),
-              isCustom && h('input', {
-                id: 'bidi-judgeApiKeyEnv-custom', style: S.input, type: 'text',
-                value: edited ? draft.judgeApiKeyEnv : currentRef,
-                placeholder: t('judgeKeyCustomPlaceholder'),
-                disabled: !snap.writable || busy === 'judgeApiKeyEnv',
-                onChange: (event) => setDraft((prev) => ({ ...prev, judgeApiKeyEnv: event.target.value })),
-                onBlur: () => {
-                  if (edited) set('judgeApiKeyEnv', String(draft.judgeApiKeyEnv ?? '').trim());
-                },
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    event.currentTarget.blur();
-                  }
-                },
-              }),
-              h('div', { style: S.hint }, t('judgeKeyHint'))));
+            h('select', {
+              id, className: 'dsh-bb-select', value: selectValue,
+              disabled: !snap.writable || busy === 'judgeApiKeyEnv',
+              onChange: (event) => {
+                const next = event.target.value;
+                if (next === '__custom__') {
+                  setCustomKey(true);
+                  return;
+                }
+                setCustomKey(false);
+                setDraft((prev) => { const copy = { ...prev }; delete copy.judgeApiKeyEnv; return copy; });
+                set('judgeApiKeyEnv', next);
+              },
+            }, ...options),
+            isCustom && h('input', {
+              id: 'bidi-judgeApiKeyEnv-custom', className: 'dsh-bb-input', type: 'text',
+              value: edited ? draft.judgeApiKeyEnv : currentRef,
+              placeholder: t('judgeKeyCustomPlaceholder'),
+              disabled: !snap.writable || busy === 'judgeApiKeyEnv',
+              onChange: (event) => setDraft((prev) => ({ ...prev, judgeApiKeyEnv: event.target.value })),
+              onBlur: () => {
+                if (edited) set('judgeApiKeyEnv', String(draft.judgeApiKeyEnv ?? '').trim());
+              },
+              onKeyDown: (event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              },
+            }),
+            h('p', { className: 'dsh-bb-hint' }, t('judgeKeyHint')));
         }
         const edited = Object.hasOwn(draft, field.key);
-        return h('div', { style: S.row, key: field.key },
+        return h('div', { className: 'dsh-bb-row', key: field.key },
           label,
           h('input', {
-            id: `bidi-${field.key}`, style: S.input,
+            id, className: 'dsh-bb-input',
             type: field.type === 'number' ? 'number' : 'text',
             value: edited ? draft[field.key] : (current(field.key) ?? ''),
             disabled: !snap.writable || busy === field.key,
@@ -1129,80 +1121,83 @@ window.__ModuleLoader__.load({
           }));
       };
 
-      return h('div', { style: S.page },
-        showTitle && h('div', { style: S.title }, t('title')),
-        h('div', { style: S.intro }, t('intro')),
-        h('div', { style: S.status },
-          `${t('status')}: ${snap.status} · ${t('revision')} ${snap.revision ?? '-'} · ${snap.writable ? '' : t('readonly')}`),
+      return h('div', { className: 'dsh-bb-page' },
+        h('style', null, SETTINGS_CSS),
+        h('h2', { className: 'dsh-bb-title' }, t('title')),
+        h('p', { className: 'dsh-bb-hint' }, t('intro')),
+        snap.status === 'unavailable' && h('div', { className: 'dsh-bb-notice dsh-bb-noticeError', role: 'alert' }, t('unavailable')),
 
-        h('div', { style: S.section },
-          h('div', { style: S.sectionTitle }, t('browserSection')),
-          h('div', { style: S.row },
-            h('span', { style: S.label }, t('runStatus')),
-            h('span', { style: S.value }, statusText)),
-          h('div', { style: S.row },
-            h('label', { style: S.label, htmlFor: 'bidi-mode' }, t('execMode')),
-            h('select', {
-              id: 'bidi-mode', style: S.input,
-              value: current('headless') === false ? 'headed' : 'headless',
-              disabled: !snap.writable || busy === 'headless',
-              onChange: (event) => set('headless', event.target.value === 'headless'),
-            },
-              h('option', { value: 'headless' }, t('modeHeadless')),
-              h('option', { value: 'headed' }, t('modeHeaded')))),
-          h('div', { style: S.row },
-            h('span', { style: S.label }),
-            h('div', { style: S.buttons },
-              h('button', {
-                type: 'button', style: S.button, disabled: Boolean(busy),
-                onClick: () => startHeaded(false),
-              }, busy === 'launch' ? t('checking') : t('launchHeaded')),
-              pendingRestart && h('button', {
-                type: 'button', style: S.button, disabled: Boolean(busy),
-                onClick: () => startHeaded(true),
-              }, t('relaunchHeaded')),
-              h('button', {
-                type: 'button', style: S.button, disabled: Boolean(busy),
-                onClick: startInstall,
-              }, busy === 'install' ? t('checking') : t('installBrowser')),
-              h('button', {
-                type: 'button', style: S.button, disabled: Boolean(busy) || checking,
-                onClick: () => { void refresh(); },
-              }, t('refresh')))),
-          h('div', { style: S.hint }, t('installHint')),
-          installText && h('div', { style: install.ok === false ? S.error : S.hint }, installText),
-          ...FIELDS.map(renderField)),
+        h('section', { className: 'dsh-bb-section' },
+          h('h3', { className: 'dsh-bb-sectionTitle' }, t('browserSection')),
+          h('div', { className: 'dsh-bb-card' },
+            h('div', { className: 'dsh-bb-row' },
+              h('span', { className: 'dsh-bb-label' }, t('runStatus')),
+              h('span', { className: 'dsh-bb-value' }, statusText)),
+            h('div', { className: 'dsh-bb-row' },
+              h('label', { className: 'dsh-bb-label', htmlFor: 'bidi-mode' }, t('execMode')),
+              h('select', {
+                id: 'bidi-mode', className: 'dsh-bb-select',
+                value: current('headless') === false ? 'headed' : 'headless',
+                disabled: !snap.writable || busy === 'headless',
+                onChange: (event) => set('headless', event.target.value === 'headless'),
+              },
+                h('option', { value: 'headless' }, t('modeHeadless')),
+                h('option', { value: 'headed' }, t('modeHeaded')))),
+            h('div', { className: 'dsh-bb-row' },
+              h('div', { className: 'dsh-bb-buttons' },
+                h('button', {
+                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy),
+                  onClick: () => startHeaded(false),
+                }, busy === 'launch' ? t('checking') : t('launchHeaded')),
+                pendingRestart && h('button', {
+                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy),
+                  onClick: () => startHeaded(true),
+                }, t('relaunchHeaded')),
+                browserState?.installNeeded && h('button', {
+                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy),
+                  onClick: startInstall,
+                }, busy === 'install' ? t('checking') : t('installBrowser')),
+                h('button', {
+                  type: 'button', className: 'dsh-bb-btn', disabled: Boolean(busy) || checking,
+                  onClick: () => { void refresh(); },
+                }, t('refresh')))),
+            ...FIELDS.map(renderField),
+            h('div', { className: 'dsh-bb-row' },
+              h('p', { className: 'dsh-bb-hint' }, t('installHint'))),
+            installText ? h('div', { className: install.ok === false ? 'dsh-bb-notice dsh-bb-noticeError' : 'dsh-bb-hint' }, installText) : null)),
 
-        h('div', { style: S.section },
-          h('div', { style: S.sectionTitle }, t('judgeSection')),
-          h('div', { style: S.hint }, t('judgeHint')),
-          ...JUDGE_FIELDS.map(renderField)),
+        h('section', { className: 'dsh-bb-section' },
+          h('h3', { className: 'dsh-bb-sectionTitle' }, t('judgeSection')),
+          h('div', { className: 'dsh-bb-card' },
+            h('div', { className: 'dsh-bb-row' },
+              h('p', { className: 'dsh-bb-hint' }, t('judgeHint'))),
+            ...JUDGE_FIELDS.map(renderField))),
 
-        h('div', { style: S.status },
-          notice
-            ? (notice.ok
-              ? h('span', { style: S.ok }, notice.text || `${t('saved')} · ${notice.key}`)
-              : h('span', { style: S.error }, notice.message
-                ? `${t('refused')} · ${notice.key} — ${notice.message}`
-                : notice.text || `${t('refused')} · ${notice.key}`))
-            : (busy && busy !== 'launch' && busy !== 'install' ? h('span', { style: S.status }, `${t('saving')} ${busy}`) : null)),
-        Object.keys(draft).length && h('div', { style: S.status }, t('draft')),
+        notice
+          ? h('div', { role: 'status', className: 'dsh-bb-notice ' + (notice.kind === 'notice'
+            ? (notice.ok ? 'dsh-bb-noticeOk' : 'dsh-bb-noticeError')
+            : 'dsh-bb-hint') }, notice.ok
+            ? (notice.text || `${t('saved')} · ${notice.key}`)
+            : (notice.message
+              ? `${t('refused')} · ${notice.key} — ${notice.message}`
+              : notice.text || `${t('refused')} · ${notice.key}`))
+          : null,
+        busy && busy !== 'launch' && busy !== 'install'
+          ? h('div', { role: 'status', className: 'dsh-bb-hint' }, `${t('saving')} ${busy}`)
+          : null,
+        Object.keys(draft).length ? h('div', { className: 'dsh-bb-hint' }, t('draft')) : null,
+        h('p', { className: 'dsh-bb-foot' }, t('intro')),
       );
     }
 
-    /**
-     * DSH 0.4 renders a row's configuration twice: a one-line `summary` inside
-     * the row description, and the full `page` with its own form. Older hosts
-     * register the same component without a `view` and always expect the page.
-     * The page keeps using the shared ConfigForm bound at registration time;
-     * 0.4's `props.form` is only a snapshot/`mutate` view of that same form.
-     */
-    function renderSettingsEntry(props, form, t) {
-      const translate = typeof props?.t === 'function' ? props.t : t;
-      if (props?.view === 'summary') return translate('summary');
-      // The 0.4 row page already draws the title and technical identity above us.
-      const showTitle = props?.view === 'page' ? false : true;
-      return h(SettingsPage, { ...props, form, t: translate, showTitle });
+    function BidiGlyph(props) {
+      const size = (props && props.size) || 16;
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false',
+      },
+      h('circle', { cx: 12, cy: 12, r: 8.5 }),
+      h('path', { d: 'M3.5 12h17M12 3.5c2.6 2.4 4 5.2 4 8.5s-1.4 6.1-4 8.5c-2.6-2.4-4-5.2-4-8.5s1.4-6.1 4-8.5z' }));
     }
 
     return {
@@ -1212,11 +1207,15 @@ window.__ModuleLoader__.load({
         const t = ctx.locale.bind(NS);
         const form = ctx.configForms.get(ENTRY_ID);
         if (form) {
-          ctx.effect(() => ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-            name: 'plugins.row.config',
-            key: ROW_KEY,
+          ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
+            name: 'settings.section', id: ENTRY_ID, order: 44,
+            label: () => t('title'),
             locale: NS,
-          }, (props) => renderSettingsEntry(props, form, t))), 'browser-bidi: settings page');
+          }, (props) => h(SettingsPage, { ...props, form }))), 'browser-bidi: settings section');
+          ctx.effect(() => ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+            name: 'settings.section.icon', id: ENTRY_ID, order: 44,
+            label: () => t('title'),
+          }, BidiGlyph)), 'browser-bidi: settings icon');
         }
 
         // A reference chip needs a registered source with a codec, otherwise

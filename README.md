@@ -41,7 +41,7 @@
 
 ## 安装
 
-兼容 DSH `0.3.0-rc.1` 及之后的 `0.3.x`，以及 `0.4.0-alpha.1`：`engines.dsh` 声明 `^0.3.0-rc.1 || ^0.4.0-alpha.1`，插件行配置页同时适配 0.3 的整页组件与 0.4 的 `summary` / `page` 双视图契约。PTC 识别使用 Agent 作用域的 `tools.getAll(agent)` / `tools.restrict`；较旧宿主没有作用域限制接口时自动保持全量工具可见，不阻断加载。
+面向 DSH `0.4.0-alpha.1` 及之后：`engines.dsh` 声明 `^0.4.0-alpha.1`。设置页通过官方 `settings.section` 插槽注册为「设置 → Bidi 浏览器控制」独立分区，样式与 DSH 设置面板一致（卡片、20px 圆角、主题令牌）。PTC 识别使用 Agent 作用域的 `tools.getAll(agent)` / `tools.restrict`；较旧宿主没有作用域限制接口时自动保持全量工具可见，不阻断加载。
 
 **前置条件**：一台装了 Firefox 的机器，或者插件也能帮你安装。
 

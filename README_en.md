@@ -43,7 +43,7 @@ common tools; PTC Agents see only the `bidi_*` program bindings while native Age
 
 ## Install
 
-Supports DSH `0.3.0-rc.1` and later `0.3.x` releases as well as `0.4.0-alpha.1`: `engines.dsh` is `^0.3.0-rc.1 || ^0.4.0-alpha.1`, and the row settings page implements both the 0.3 full-page contract and the 0.4 `summary` / `page` view contract. PTC detection uses the Agent-scoped `tools.getAll(agent)` / `tools.restrict` APIs; older hosts without scoped restrictions keep every tool visible instead of failing to load.
+Targets DSH `0.4.0-alpha.1` and later: `engines.dsh` is `^0.4.0-alpha.1`. The settings page registers as its own "Bidi browser control" section through the official `settings.section` slot and matches the DSH settings panel styling (cards, 20px radius, theme tokens). PTC detection uses the Agent-scoped `tools.getAll(agent)` / `tools.restrict` APIs; older hosts without scoped restrictions keep every tool visible instead of failing to load.
 
 **Prerequisite:** a machine with Firefox, or the plugin can install one for you.
 

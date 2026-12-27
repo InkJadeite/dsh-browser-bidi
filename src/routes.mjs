@@ -93,6 +93,7 @@ export function registerRoutes({ ctx, host, browser, live, getConfig, logger }) 
       firefoxExists: existsSync(config.firefoxPath),
       detectedPath: probe.path,
       found: probe.found,
+      installNeeded: probe.path === null,
       install: installer.snapshot(),
       judge: {
         type: config.judgeType,

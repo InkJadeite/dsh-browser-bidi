@@ -2,7 +2,7 @@
 
 用 WebDriver BiDi 直连 Firefox 的 DSH 浏览器插件。它不经过 geckodriver，也不把 Marionette 当数据通道：数据面只有一条 `ws://127.0.0.1:<debugPort>/session`，Marionette 只在客户端异常退出、BiDi 会话变成孤儿时用于清理。
 
-兼容 DSH 0.3.0-rc.1 及之后的 0.3.x 与 0.4.0-alpha.1（`package.json` 的 `engines.dsh` 声明 `^0.3.0-rc.1 || ^0.4.0-alpha.1`）。DSH 0.4 的 `plugins.row.config` 以 `view: 'summary' | 'page'` 渲染：摘要视图返回单行文案，整页视图仍使用启动时绑定的共享 `ConfigForm`；旧宿主不传 `view` 时按整页渲染。PTC 识别依赖当前 DSH 的 Agent 作用域接口：`tools.getAll(agent)` 只返回 `run_code` 时判定为 PTC，再用 `agent.ctx.tools.restrict({ deny })` 对该 Agent 隐藏 `web_*`；宿主缺少这些接口时自动退回全量工具可见，插件仍可加载。
+面向 DSH 0.4.0-alpha.1 及之后（`package.json` 的 `engines.dsh` 声明 `^0.4.0-alpha.1`）。设置页通过 `settings.section` 与 `settings.section.icon` 注册为 Settings 面板的独立分区，保存仍走启动时获取的共享 `ConfigForm`；样式沿用 DSH 设置面板的卡片与主题令牌。PTC 识别依赖当前 DSH 的 Agent 作用域接口：`tools.getAll(agent)` 只返回 `run_code` 时判定为 PTC，再用 `agent.ctx.tools.restrict({ deny })` 对该 Agent 隐藏 `web_*`；宿主缺少这些接口时自动退回全量工具可见，插件仍可加载。
 
 ## 能做什么
 

@@ -42,6 +42,7 @@
   "files": [
     "index.mjs",
     "client.js",
+    "settings.css",
     "config.mjs",
     "src",
     "cordis.patch.yml",
@@ -55,11 +56,11 @@
     "LICENSE"
   ],
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "^3.19.0 || ^3.20.0-alpha.3 || ^3.20.2-alpha.3"
+    "@deepseek-ai/schemastery": "^3.20.2-alpha.3"
   },
   "engines": {
     "node": ">=20",
-    "dsh": "^0.3.0-rc.1 || ^0.4.0-alpha.1"
+    "dsh": "^0.4.0-alpha.1"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
@@ -69,8 +70,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   }
